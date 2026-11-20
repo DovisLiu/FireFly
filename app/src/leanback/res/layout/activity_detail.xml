@@ -103,14 +103,21 @@
              按钮行 10→**12dp**(+4px)、线路行 2→**4dp**(+4px)、选集行 12→**16dp**(+8px)，合计 **+32px**；
              正文三档字号 12.5→**13.5sp**（@dimen/detail_text_meta/desc）。paddingTop 138dp 不再动。
              推导（13.5sp 行盒≈37px、简介 3 行 multiplier 1.26 ⇒ 46px/行＝138px）：单线路＋有人员行时
-             选集行底 ≈**813**、多线路 ≈**851**、源列表展开 ≈**913**，均 ≤1070 ✓（真机复测订正）。 -->
+             选集行底 ≈**813**、多线路 ≈**851**、源列表展开 ≈**913**，均 ≤1070 ✓（真机复测订正）。
+             β37 / R2（刘先生 beta2 手测反馈③「整体上移一点点，保换源容器完整显示」）——paddingTop **138→100dp**（−76px）：
+             本行上方自 β33 后又叠了三处撑高＝β35 E 三组容器 padding 12dp（各 +48px）＋β35 D 线路卡 17→22dp（+6px），
+             换源容器底实测推演到 **1145px**（锚点＝真机 dump round3-beta69/c4-source-open-5.xml 换源容器底 995px，
+             逐块间距用同 dump 反标 density=2.0 校准；行盒实测 42.67px/行，本行 105 行的 46px/行系推导值、已按实测订正）。
+             收 38dp 后改后底 **1069px ≤1070**（距屏底 11px 余量，六类简介/人员行样本全达标），
+             片名顶边 276→200px＝仍在顶栏（底 104px）下方 96px 不遮挡；字号/行高/卡高/简介 3 行/各处块间距一字未动。
+             测算与断言：Test/evidence/round6-v201b3/b3-r2-budget-out.txt（FAILS=0）。 -->
         <ScrollView
             android:id="@+id/scroll"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
             android:paddingStart="52dp"
-            android:paddingTop="138dp"
+            android:paddingTop="100dp"
             android:paddingEnd="@dimen/detail_content_padding_end"
             android:overScrollMode="never"
             android:scrollbars="none"
@@ -348,6 +355,8 @@
                     android:layout_width="@dimen/detail_list_max_width"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="15dp"
+                    android:background="@drawable/shape_group_container"
+                    android:padding="12dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -384,6 +393,8 @@
                     android:layout_width="@dimen/detail_list_max_width"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="15dp"
+                    android:background="@drawable/shape_group_container"
+                    android:padding="12dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -432,6 +443,8 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="15dp"
                     android:layout_marginBottom="16dp"
+                    android:background="@drawable/shape_group_container"
+                    android:padding="12dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:visibility="gone">

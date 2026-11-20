@@ -11,6 +11,7 @@ import com.firefly.tv.api.config.VodConfig;
 import com.firefly.tv.bean.History;
 import com.firefly.tv.databinding.AdapterVodBinding;
 import com.firefly.tv.ui.custom.GlassEdgeDrawable;
+import com.firefly.tv.utils.EpisodeNameUtil;
 import com.firefly.tv.utils.ImgUtil;
 
 public class HistoryAdapter extends BaseDiffAdapter<History, HistoryAdapter.ViewHolder> {
@@ -69,10 +70,12 @@ public class HistoryAdapter extends BaseDiffAdapter<History, HistoryAdapter.View
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         History item = getItem(position);
         holder.binding.name.setText(item.getVodName());
-        // β83 第6条（Q3 甲）：左上＝集数、右上源名与右下备注一律不显——写法逐字对齐 leanback 首页行的历史档
-        // （同一节点名、同一判空口径），不留"只改一个入口"的分叉；被删的 same 变量与站点可见性判定一并清干净。
-        holder.binding.year.setText(item.getVodRemarks());
-        holder.binding.year.setVisibility(item.getVodRemarks().isEmpty() ? View.GONE : View.VISIBLE);
+        // β83 第6条（Q3 甲）：右上源名与右下备注一律不显——写法逐字对齐 leanback 首页行的历史档。
+        // β35 模块 A：左上不再显长集名，改「第N集」——从集名解析集号（SxxExx 优先，再 EP／第／E），解析不出即 GONE。
+        Integer episode = EpisodeNameUtil.episodeNumber(item.getVodRemarks());
+        String label = episode == null ? "" : "第" + episode + "集";
+        holder.binding.year.setText(label);
+        holder.binding.year.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
         holder.binding.site.setVisibility(View.GONE);
         holder.binding.remark.setVisibility(View.GONE);
         holder.binding.progress.setMax((int) item.getDuration());

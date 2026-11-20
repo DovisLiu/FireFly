@@ -104,8 +104,10 @@ import org.greenrobot.eventbus.ThreadMode;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, CustomKeyDownVod.Listener, ParseDialog.Listener, ArrayAdapter.OnClickListener, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, Clock.Callback {
 
@@ -132,6 +134,11 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     private boolean useParse;
     private boolean mPauseBar; // 暂停态（规格 §3.4：OK=暂停条，下键=浮层，不暂停）
     private Vod mInfoVod; // 浮层信息卡数据源（detail 结果）
+    // β35 模块 A：renderDetail 实际渲染出来的 Vod（updateKeep 的两个调用点之一拿不到形参，故按字段缓存）；
+    // 只用于给收藏新列 vodShowRemarks 取值，取不到就写空串，由渲染层回落旧列解析。
+    private Vod mDetailVod;
+    // β35 模块 C：页侧站点去重键集合，与 mobile VideoActivity:142 同构（改源后同名站点在结果里重复出现）。
+    private final Set<String> mSourceKeys = new HashSet<>();
 
     // β8 / T-201（刘先生拍板选项 B）：BACK＝回"来的地方"，**不再补开详情页**。
     // 做法：每个入口启动时写一个 `source` 标记，只用于 BACK 留痕（`back src=… action=finish|home`），
@@ -299,6 +306,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         if (TextUtils.isEmpty(intent.getStringExtra("id")) || isSameVideo(intent)) return;
         saveHistory(true);
         mVod.reset();
+        mSourceKeys.clear();   // β35 模块 C 清空时机③＝onNewIntent 换片（对照 mobile :332）
         setIntent(intent);
         updateNavigationKey();
         checkId();
@@ -473,7 +481,16 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     private void onSearchObserved(Result result) {
+        // β35 模块 C：页侧先按站点键去重再交给播放控制器（写法与 mobile VideoActivity.onSearchObserved 逐字同构），
+        // 使页侧源行与自动兜底链（nextSource 会 removeFirstSource 再渲染）吃同一份去重后的名单。
+        if (result != null) dedupeBySiteKey(result);
         mVod.onSearchResult(result);
+    }
+
+    private void dedupeBySiteKey(Result result) {
+        List<Vod> items = new ArrayList<>(result.getList());
+        items.removeIf(vod -> vod.getSite() == null || vod.getId() == null || !mSourceKeys.add(vod.getSite().getKey()));
+        result.setList(items);
     }
 
     @Override
@@ -580,6 +597,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public void requestSearch(List<Site> sites, String keyword) {
+        // β35 模块 C 清空时机①＝换源入口（对照 mobile :789 换源入口那一处）：新一轮搜索从空集合重新计
+        mSourceKeys.clear();
         mQuickAdapter.clear();
         mViewModel.searchContent(sites, keyword, true);
     }
@@ -637,6 +656,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void renderDetail(Vod item, History history) {
         mHistory = history;
+        mDetailVod = item;   // β35 模块 A：给 updateKeep 的新列取值用（同一次渲染的同一 Vod）
         mBinding.progressLayout.showContent();
         mBinding.name.setText(item.getName());
         mBinding.video.requestFocus();
@@ -1339,6 +1359,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         keep.setSiteName(getSite().getName());
         // β18 / T-213：播放页新建收藏——更新进度取 mHistory（History 本来就有这一列，同源同语义）
         keep.setVodRemarks(mHistory.getVodRemarks() == null ? "" : mHistory.getVodRemarks());
+        // β35 模块 A：新列 vodShowRemarks 取 detail 结果的 Vod 备注原文（旧列写入一律不动）；取不到写空串⇒渲染层回落旧列
+        keep.setVodShowRemarks(mInfoVod == null || mInfoVod.getRemarks() == null ? "" : mInfoVod.getRemarks());
         keep.setCreateTime(System.currentTimeMillis());
         keep.save();
     }
@@ -1351,6 +1373,8 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
             keep.setVodPic(TextUtils.isEmpty(getPic()) ? mHistory.getVodPic() : getPic());
             // β18 / T-213：收藏刷新也带上更新进度（与 createKeep 同一路来源，避免同一收藏两态角标不一致）
             keep.setVodRemarks(mHistory.getVodRemarks() == null ? "" : mHistory.getVodRemarks());
+            // β35 模块 A：新列取 renderDetail 实际渲染的那个 Vod 的备注原文（与 createKeep 分两路，见 mDetailVod 声明处注释）
+            keep.setVodShowRemarks(mDetailVod == null || mDetailVod.getRemarks() == null ? "" : mDetailVod.getRemarks());
             keep.save();
         }
     }
@@ -1481,6 +1505,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     public void onItemClick(Vod item) {
+        mSourceKeys.clear();   // β35 模块 C 清空时机②＝点源卡（对照 mobile :1007）
         mVod.selectSource(item);
     }
 
@@ -1554,6 +1579,17 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         }
         if (isVisible(mBinding.control.getRoot())) setR1Callback();
         if (isVisible(mBinding.control.getRoot())) mFocus2 = getCurrentFocus();
+        // β35 模块 G：暂停条态按 OK＝恢复播放并收起控制条（否则 OK 在进度条上不反应，只能再按一次 MENU/DOWN）。
+        // 六条件缺一不可：全屏＋控制层可见＋mPauseBar＋UP＋OK 键＋不在拖动中。
+        // mPauseBar 只在「OK 暂停呼出进度条」那条态为真（DOWN 呼出走 showControl(seek,true) ⇒ false），
+        // 故 DOWN 呼出后首次 OK 不被本分支吃掉、焦点仍按原语义落在进度条上；拖动中(!isScrubbing)也不劫持。
+        if (isFullscreen() && isVisible(mBinding.control.getRoot()) && mPauseBar
+                && KeyUtil.isActionUp(event) && KeyUtil.isEnterKey(event) && !isScrubbing()) {
+            onPlay();
+            hideControl();
+            Log.d("FireFlyPlay", "pausebar ok resume");
+            return true;
+        }
         if (isFullscreen() && isGone(mBinding.control.getRoot()) && mKeyDown.hasEvent(event) && service() != null) return mKeyDown.onKeyDown(event);
         if (KeyUtil.isMediaFastForward(event)) return onSeekForward();
         if (KeyUtil.isMediaRewind(event)) return onSeekBack();

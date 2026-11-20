@@ -11,6 +11,7 @@ import com.bumptech.glide.Glide;
 import com.firefly.tv.Product;
 import com.firefly.tv.bean.History;
 import com.firefly.tv.databinding.AdapterVodBinding;
+import com.firefly.tv.utils.EpisodeNameUtil;
 import com.firefly.tv.utils.ImgUtil;
 import com.firefly.tv.utils.ResUtil;
 
@@ -73,9 +74,13 @@ public class HistoryPresenter extends Presenter {
         ViewHolder holder = (ViewHolder) viewHolder;
         setClickListener(holder.view, item);
         holder.binding.name.setText(item.getVodName());
-        // TV 2.0：左上集数角标（复用 year 位），右上来源/备注隐藏（规格：片名边不加来源标签）
-        holder.binding.year.setText(item.getVodRemarks());
-        holder.binding.year.setVisibility(item.getVodRemarks().isEmpty() ? View.GONE : View.VISIBLE);
+        // TV 2.0：右上来源/备注隐藏（规格：片名边不加来源标签）。
+        // β35 模块 A：左上不再显长集名，改「第N集」——从集名解析集号（SxxExx 优先，再 EP／第／E），解析不出即 GONE；
+        // 写法与 mobile HistoryAdapter 同一条尺（各源集自己的 EpisodeNameUtil）。
+        Integer episode = EpisodeNameUtil.episodeNumber(item.getVodRemarks());
+        String label = episode == null ? "" : "第" + episode + "集";
+        holder.binding.year.setText(label);
+        holder.binding.year.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
         holder.binding.site.setVisibility(View.GONE);
         holder.binding.remark.setVisibility(View.GONE);
         holder.binding.delete.setVisibility(!delete ? View.GONE : View.VISIBLE);

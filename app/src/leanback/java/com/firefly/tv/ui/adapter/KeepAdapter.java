@@ -10,6 +10,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.firefly.tv.Product;
 import com.firefly.tv.bean.Keep;
 import com.firefly.tv.databinding.AdapterVodBinding;
+import com.firefly.tv.utils.EpisodeNameUtil;
 import com.firefly.tv.utils.ImgUtil;
 import com.firefly.tv.utils.ResUtil;
 
@@ -71,9 +72,15 @@ public class KeepAdapter extends BaseDiffAdapter<Keep, KeepAdapter.ViewHolder> {
         Keep item = getItem(position);
         setClickListener(holder.itemView, item);
         holder.binding.name.setText(item.getVodName());
+        // β35 模块 A：左上＝新列原文、空则回落旧列解析集号（与首页行 KeepPresenter 同尺）；
+        // 原「右上站点名」角标取消——getSiteName() 不再进卡面，改 GONE；右下备注保持不显。
+        String show = item.getVodShowRemarks();
+        Integer episode = EpisodeNameUtil.episodeNumber(item.getVodRemarks());
+        String label = show == null || show.isEmpty() ? (episode == null ? "" : "第" + episode + "集") : show;
+        holder.binding.year.setText(label);
+        holder.binding.year.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
+        holder.binding.site.setVisibility(View.GONE);
         holder.binding.remark.setVisibility(View.GONE);
-        holder.binding.site.setVisibility(View.VISIBLE);
-        holder.binding.site.setText(item.getSiteName());
         holder.binding.delete.setVisibility(!delete ? View.GONE : View.VISIBLE);
         ImgUtil.load(item.getVodName(), item.getVodPic(), holder.binding.image);
     }

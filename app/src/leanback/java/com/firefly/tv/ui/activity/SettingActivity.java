@@ -858,51 +858,23 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     }
 
     private void onAppearance(View view) {
-        // T-173（C beta14：外观模式对话框 ListView 焦点 DOWN 直接跳"取消"、列表内选不了浅色）：
-        // AlertDialog 默认单选列表在 TV 上列表项不可聚焦；改自定义 adapter（项 focusable + selector_item 背景），
-        // 列表内 UP/DOWN 正常移动、OK 选中；跟随系统/浅色/深色/取消，选中后刷新文案
+        // β35 模块 H：外观模式改与 setSize（本文件上一方法）同款的 setSingleChoiceItems——
+        // 自定义 BaseAdapter、dialog_check_item 布局、setItemsCanFocus 三样一并撤除；
+        // 主题刷新逻辑（putThemeMode／setDefaultNightMode／appearanceText）逐字保留。
+        // T-173 旧注释称"TV 默认单选列表在 TV 上不可聚焦"：以图片尺寸弹窗为对照（同宿主同控件、setSize 一直可用），
+        // 遥控器 UP/DOWN/OK 归 C 实测；若聚焦问题回潮，在本弹窗形态内修，不回退高行。
         String[] items = ResUtil.getStringArray(R.array.select_appearance);
-        int checked = Setting.getThemeMode();
-        androidx.appcompat.app.AlertDialog[] holder = new androidx.appcompat.app.AlertDialog[1];
-        android.widget.BaseAdapter adapter = new android.widget.BaseAdapter() {
-            @Override
-            public int getCount() {
-                return items.length;
-            }
-
-            @Override
-            public Object getItem(int position) {
-                return items[position];
-            }
-
-            @Override
-            public long getItemId(int position) {
-                return position;
-            }
-
-            @Override
-            public View getView(int position, View convertView, android.view.ViewGroup parent) {
-                android.widget.TextView tv = (android.widget.TextView) android.view.LayoutInflater.from(SettingActivity.this)
-                        .inflate(R.layout.dialog_check_item, parent, false);
-                tv.setText(items[position]);
-                tv.setSelected(position == checked);
-                tv.setOnClickListener(v -> {
-                    Setting.putThemeMode(position);
-                    AppCompatDelegate.setDefaultNightMode(position == Setting.MODE_SYSTEM ? AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-                            : position == Setting.MODE_LIGHT ? AppCompatDelegate.MODE_NIGHT_NO : AppCompatDelegate.MODE_NIGHT_YES);
-                    mBinding.appearanceText.setText(ResUtil.getStringArray(R.array.select_appearance)[Setting.getThemeMode()]);
-                    if (holder[0] != null) holder[0].dismiss();
-                });
-                return tv;
-            }
-        };
-        holder[0] = new MaterialAlertDialogBuilder(this)
+        new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.setting_appearance)
-                .setAdapter(adapter, null)
+                .setSingleChoiceItems(items, Setting.getThemeMode(), (dialog, which) -> {
+                    Setting.putThemeMode(which);
+                    AppCompatDelegate.setDefaultNightMode(which == Setting.MODE_SYSTEM ? AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                            : which == Setting.MODE_LIGHT ? AppCompatDelegate.MODE_NIGHT_NO : AppCompatDelegate.MODE_NIGHT_YES);
+                    mBinding.appearanceText.setText(items[which]);
+                    dialog.dismiss();
+                })
                 .setNegativeButton(R.string.dialog_negative, null)
                 .show();
-        android.widget.ListView lv = holder[0].getListView();
-        if (lv != null) lv.setItemsCanFocus(true);
     }
 
     private String getApiStatus() {

@@ -23,10 +23,13 @@
     android:focusable="true"
     android:focusableInTouchMode="true">
 
+    <!-- β36 R1（实测④）：焦点持有者是根 @id/source_card，本层若不复制父态，name/remark 的
+         duplicateParentState 只会取到这一层（永不 focused）⇒ 焦点字色落回常态、配焦点底不可读（1.54/1.40）。 -->
     <androidx.appcompat.widget.LinearLayoutCompat
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
+        android:duplicateParentState="true"
         android:orientation="vertical"
         android:paddingStart="8dp"
         android:paddingTop="4dp"
@@ -37,6 +40,7 @@
             android:id="@+id/name"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:duplicateParentState="true"
             android:ellipsize="end"
             android:singleLine="true"
             android:textColor="@color/selector_detail_item_text"
@@ -49,6 +53,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
+            android:duplicateParentState="true"
             android:ellipsize="end"
             android:singleLine="true"
             android:textColor="@color/selector_detail_item_text"

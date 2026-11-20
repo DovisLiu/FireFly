@@ -1490,6 +1490,10 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         keep.setSiteName(getSite().getName());
         // β18 / T-213：与 TV 侧 createKeep 同一写法（更新进度取 mHistory）
         keep.setVodRemarks(mHistory.getVodRemarks() == null ? "" : mHistory.getVodRemarks());
+        // β35 模块 A：新列存当次渲染 Vod 的备注原文（旧列写入一律不动）。
+        // 缓存复用既有 mVodDetail——它已在 setText(Vod)（renderDetail／renderVodUpdate 均调用）里存好，
+        // 未新建第二份字段（属偏离单列）；取不到写空串⇒渲染层回落旧列解析集号。
+        keep.setVodShowRemarks(mVodDetail == null || mVodDetail.getRemarks() == null ? "" : mVodDetail.getRemarks());
         keep.setCreateTime(System.currentTimeMillis());
         keep.save();
     }
@@ -1502,6 +1506,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
             keep.setVodPic(TextUtils.isEmpty(getPic()) ? mHistory.getVodPic() : getPic());
             // β18 / T-213：与 TV 侧 updateKeep 同一写法
             keep.setVodRemarks(mHistory.getVodRemarks() == null ? "" : mHistory.getVodRemarks());
+            // β35 模块 A：同 createKeep，新列取 mVodDetail 的备注原文（null 守卫同上）
+            keep.setVodShowRemarks(mVodDetail == null || mVodDetail.getRemarks() == null ? "" : mVodDetail.getRemarks());
             keep.save();
         }
     }

@@ -10,6 +10,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.firefly.tv.bean.Keep;
 import com.firefly.tv.databinding.AdapterVodBinding;
 import com.firefly.tv.ui.custom.GlassEdgeDrawable;
+import com.firefly.tv.utils.EpisodeNameUtil;
 import com.firefly.tv.utils.ImgUtil;
 
 public class KeepAdapter extends BaseDiffAdapter<Keep, KeepAdapter.ViewHolder> {
@@ -65,11 +66,14 @@ public class KeepAdapter extends BaseDiffAdapter<Keep, KeepAdapter.ViewHolder> {
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         Keep item = getItem(position);
         holder.binding.name.setText(item.getVodName());
-        // β83 第6条（Q3 甲）：收藏行左上＝更新进度角标，与上面历史行、leanback 收藏档同一写法；
-        // 老数据（35→36 迁移前）该列为 NULL／空串 ⇒ 隐藏，绝不出现空角标。源名不再进卡面。
-        holder.binding.year.setText(item.getVodRemarks());
-        holder.binding.year.setVisibility(item.getVodRemarks() == null || item.getVodRemarks().isEmpty()
-                ? View.GONE : View.VISIBLE);
+        // β83 第6条（Q3 甲）：收藏行左上角标，与上面历史行、leanback 收藏档同一写法；源名不再进卡面。
+        // β35 模块 A：左上优先显新列 vodShowRemarks 的**原文**（源给"更新至20"显状态、给"评分: 8.8"显评分，与网格卡同文本口径）；
+        // 老记录该列为空 ⇒ 回落旧列 vodRemarks 解析集号「第N集」；再解析不出 ⇒ GONE，绝不出现空角标。
+        String show = item.getVodShowRemarks();
+        Integer episode = EpisodeNameUtil.episodeNumber(item.getVodRemarks());
+        String label = show == null || show.isEmpty() ? (episode == null ? "" : "第" + episode + "集") : show;
+        holder.binding.year.setText(label);
+        holder.binding.year.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
         holder.binding.site.setVisibility(View.GONE);
         holder.binding.remark.setVisibility(View.GONE);
         holder.binding.progress.setVisibility(View.GONE);

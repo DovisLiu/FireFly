@@ -4,4 +4,6 @@
     <color name="text_panel_sub">#991B1B1B</color>
     <!-- T-209：LOGO 提亮叠加色（tintMode=add）。浅色模式不叠加，保持品牌深绿在浅底上的对比。 -->
     <color name="nav_logo_tint">#00FFFFFF</color>
+    <!-- β37 R1：TV 容器底色改走 main 的玻璃四 token（detail_glass_*，主题无关单份声明⇒日夜自动一致），
+         leanback 独立档 group_container 浅/夜两行同批删除（0 引用，手机同名 token 不受影响）。 -->
 </resources>

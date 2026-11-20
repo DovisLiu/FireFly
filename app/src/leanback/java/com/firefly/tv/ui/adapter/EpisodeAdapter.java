@@ -8,6 +8,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.firefly.tv.bean.Episode;
 import com.firefly.tv.databinding.AdapterEpisodeBinding;
+import com.firefly.tv.utils.EpisodeNameUtil;
 import com.firefly.tv.utils.ResUtil;
 
 import java.util.ArrayList;
@@ -88,7 +89,10 @@ public class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.ViewHold
         holder.binding.text.setNextFocusUpId(nextFocusUp);
         holder.binding.text.setNextFocusDownId(nextFocusDown);
         holder.binding.text.setSelected(item.isSelected());
-        holder.binding.text.setText(item.getDesc().concat(item.getName()));
+        // β35 模块 B：显示走 util 四步（与详情页选集网格、手机侧同一把尺）；剥空回落原拼接，Episode 字段不动
+        String joined = item.getDesc().concat(item.getName());
+        String label = EpisodeNameUtil.episodeLabel(joined);
+        holder.binding.text.setText(label.isEmpty() ? joined : label);
         holder.binding.getRoot().setOnClickListener(v -> mListener.onItemClick(item));
     }
 

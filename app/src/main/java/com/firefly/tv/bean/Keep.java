@@ -34,6 +34,9 @@ public class Keep implements Diffable<Keep> {
     // β18 / T-213：收藏行「更新进度」角标的列（35→36 新增，可空＝老行为 NULL，渲染按空隐藏）
     @SerializedName("vodRemarks")
     private String vodRemarks;
+    // β35 模块 A：收藏卡左上角标的**原文**列（36→37 新增，可空＝老行为 NULL，渲染空则回落旧列解析集号）
+    @SerializedName("vodShowRemarks")
+    private String vodShowRemarks;
     @SerializedName("createTime")
     private long createTime;
     @SerializedName("type")
@@ -196,6 +199,11 @@ public class Keep implements Diffable<Keep> {
             vodRemarks = "";
             changed = true;
         }
+        // β35 模块 A：同上，36→37 新列也纳入该守卫
+        if (vodShowRemarks == null) {
+            vodShowRemarks = "";
+            changed = true;
+        }
         return changed;
     }
 
@@ -265,6 +273,14 @@ public class Keep implements Diffable<Keep> {
 
     public void setVodRemarks(String vodRemarks) {
         this.vodRemarks = vodRemarks;
+    }
+
+    public String getVodShowRemarks() {
+        return vodShowRemarks;
+    }
+
+    public void setVodShowRemarks(String vodShowRemarks) {
+        this.vodShowRemarks = vodShowRemarks;
     }
 
     public long getCreateTime() {
@@ -366,6 +382,8 @@ public class Keep implements Diffable<Keep> {
                 && Objects.equals(getVodPic(), other.getVodPic())
                 && Objects.equals(getSiteKey(), other.getSiteKey())
                 && Objects.equals(getVodId(), other.getVodId())
+                // β35 模块 A：36→37 新列纳入内容比对，否则备注变了但不重绑、角标停在旧文本
+                && Objects.equals(getVodShowRemarks(), other.getVodShowRemarks())
                 && getCreateTime() == other.getCreateTime();
     }
 }

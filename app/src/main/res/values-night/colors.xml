@@ -87,7 +87,7 @@
     <color name="detail_item_text">#FFC7CCD2</color>
     <color name="detail_focus_bg">#FFEDEFF2</color>
     <color name="detail_focus_text">#FF111111</color>
-    <color name="detail_current_bg">#FF242A31</color>
+    <color name="detail_current_bg">#FF4A525C</color>
     <color name="detail_current_stroke">#FF5A6470</color>
     <color name="detail_current_text">#FFEDEFF2</color>
     <!-- 聚焦 1.5px 外发光环色：深色档聚焦底是浅色 ⇒ 环同取浅色（与 values/ 侧"环随焦点底"同规则反向）。 -->

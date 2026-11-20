@@ -61,7 +61,7 @@
     <dimen name="detail_btn_icon">16dp</dimen>
     <dimen name="detail_text_pill">16sp</dimen>
     <dimen name="detail_source_card_height">44dp</dimen>
-    <dimen name="detail_chip_height">17dp</dimen>
+    <dimen name="detail_chip_height">22dp</dimen>
     <dimen name="detail_text_chip">13sp</dimen>
     <dimen name="detail_episode_height">22dp</dimen>
     <dimen name="detail_text_episode">12sp</dimen>

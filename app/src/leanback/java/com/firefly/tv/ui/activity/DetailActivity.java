@@ -68,6 +68,7 @@ import com.firefly.tv.ui.base.BaseActivity;
 import android.graphics.drawable.BitmapDrawable;
 import com.firefly.tv.utils.ResUtil;   // β19 / T-311：换源列表的行内间距
 import com.firefly.tv.utils.PosterWash;
+import com.firefly.tv.utils.EpisodeNameUtil;   // β35 模块 B：选集显示名四步裁剪（TV 内部共用 util）
 import com.firefly.tv.utils.ImgUtil;
 import com.firefly.tv.utils.Notify;
 import com.firefly.tv.utils.Task;
@@ -79,8 +80,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * TV 2.0 详情页（1.3.0-beta2，规格 tv-2.0-ui-spec.md §3.3 定稿）。
@@ -1577,7 +1576,9 @@ public class DetailActivity extends BaseActivity {
         }
         for (Vod vod : result.getList()) {
             if (vod.getSite() == null || vod.getId() == null) continue;
-            String uniq = vod.getSite().getKey() + "@" + vod.getId();
+            // β35 模块 C：去重键改纯站点键（与手机侧 dedupeBySiteKey 同一条口径）——
+            // 原来 uniq = getKey()+"@"+getId()，同一站点返回多条不同 id 时全部放行，源行/换源弹窗出现重复站点。
+            String uniq = vod.getSite().getKey();
             if (!mSourceKeys.add(uniq)) continue;
             String vodName = vod.getName();
             if (vodName == null || !vodName.contains(mName) && !mName.contains(vodName)) continue;
@@ -1959,6 +1960,8 @@ public class DetailActivity extends BaseActivity {
             keep.setSiteName(site.getName() == null ? "" : site.getName());
             // β18 / T-213：收藏落库时把站点给的更新进度一起存下（mVideo 此刻必非 null，:1419 已有早退守卫）
             keep.setVodRemarks(mVideo.getRemarks() == null ? "" : mVideo.getRemarks());
+            // β35 模块 A：新列存同一份备注**原文**（旧列写入一律不动）；收藏卡左上优先显它，空则回落旧列解析集号
+            keep.setVodShowRemarks(mVideo.getRemarks() == null ? "" : mVideo.getRemarks());
             keep.setCreateTime(System.currentTimeMillis());
             keep.save();
             FavLog.write("add", true, key, keep.getVodPic(), null);
@@ -2191,45 +2194,10 @@ public class DetailActivity extends BaseActivity {
         mHandler.postDelayed(mFlagPending, SWITCH_DEBOUNCE);
     }
 
-    /**
-     * β36 / beta67 A 组：选集卡的**显示文本**四步裁剪（只作用显示，见 onBindViewHolder）。
-     * <p>
-     * 为什么不复用现成的 {@code Util.getNumber(String)}（main/java/com/firefly/tv/utils/Util.java:110-122）：
-     * 它的兜底 {@code replaceAll("\\D+", "")} 太强——真机集名 {@code [1.20GB] DASHI2026 预告.mkv} 会因
-     * {@code \b(19|20)\d{2}\b} 剥不掉 {@code DASHI2026} 里的年份（I 与 2 都是 word 字符，边界不成立），
-     * 于是「预告」解析出 <b>2026</b>、「花絮01」解析出 <b>202601</b>（真 JDK 实测，见
-     * {@code Test/evidence/round3-beta67/number-probe-out.txt}）⇒ 只要用「number&gt;0 算解析成功」，
-     * 预告片就会显示成「第2026集」。故本规则**只在有显式集号标记时造号，不留裸数字兜底**。
-     * <p>
-     * 四步（A 2026-10-31 放行四答已并入）：①剥体积前缀；②剥扩展名（带 {@code (?i)}）；
-     * ③非正片关键词命中⇒**不造号、保留剥后的原名**（第 3 答）；④仅 {@code EP|第|E}＋1~3 位数字才显示「第N集」。
-     */
-    private static final Pattern EP_LABEL_SIZE = Pattern.compile("^\\[\\d+(\\.\\d+)?(GB|MB)\\]\\s*");
-    private static final Pattern EP_LABEL_EXT =
-            Pattern.compile("(?i)\\.(mkv|mp4|avi|ts|flv|rmvb|mov|wmv)$");
-    /**
-     * 非正片关键词白名单（扩充就改这一行，{@code (?i)} 已覆盖大小写）。
-     * <p>SP／PV 用 {@code (?=\d)} 前瞻而**不是** {@code \b}：{@code (?i)} 下 {@code sp01} 的 p|0 两侧都是
-     * word 字符⇒ {@code \b} 不成立，实测漏判过一次（该条只因④也没命中才侥幸显示对）。
-     */
-    private static final Pattern EP_LABEL_NON_FEATURE = Pattern.compile(
-            "(?i)(预告|花絮|特别篇|彩蛋|幕后|访谈|主题曲|片头|片尾|OST|TRAILER|SPOILER|MV|SP(?=\\d)|PV(?=\\d))");
-    private static final Pattern EP_LABEL_MARK = Pattern.compile("(?i)(?:EP|第|\\bE)\\s*(\\d{1,3})");
-
-    private static String episodeLabel(String name) {
-        if (name == null || name.isEmpty()) return "";
-        String stripped = EP_LABEL_SIZE.matcher(name).replaceFirst("");
-        stripped = EP_LABEL_EXT.matcher(stripped).replaceFirst("");
-        stripped = stripped.trim();
-        if (stripped.isEmpty()) return name;                     // 剥完为空（异常集名）⇒ 回落原名，绝不显示空卡
-        if (EP_LABEL_NON_FEATURE.matcher(stripped).find()) return stripped;   // 非正片⇒保留原名主体
-        Matcher m = EP_LABEL_MARK.matcher(stripped);
-        if (m.find()) {
-            int n = Integer.parseInt(m.group(1));
-            if (n > 0) return "第" + n + "集";                     // E00 之类不造号，走回落
-        }
-        return stripped;                                          // 无显式集号标记⇒保留剥后原名，不猜号
-    }
+    // β35 模块 B：选集显示名的四步裁剪原是本件私有拷贝，现下沉到 leanback 源集 utils/EpisodeNameUtil
+    //（TV 内部共用：本件＋播放页选集面板 EpisodeAdapter＋历史/收藏角标）。
+    // 为何不复用 main 的 Util.getNumber：其兜底 replaceAll("\\D+","") 会把预告集名里的年份当集号
+    //（真机实测 [1.20GB] DASHI2026 预告.mkv ⇒ 第2026集），故 util 只在有显式集号标记时造号、不留裸数字兜底。
 
     // ================= Adapter：集数网格 =================
 
@@ -2260,10 +2228,10 @@ public class DetailActivity extends BaseActivity {
         @Override
         public void onBindViewHolder(@NonNull Holder holder, int position) {
             Episode item = items.get(position);
-            // β36 / beta67 A 组：显示走 episodeLabel（四步裁剪，见该类上方注释）。
+            // β35 模块 B：显示走 utils/EpisodeNameUtil.episodeLabel（四步裁剪，见该 util）。
             // **只改 setText 的入参**——`Episode.name` 一字不动：换源同名保持读的是 switchSource() 里的
             // `mKeepEpisodeName = before.get(idx).getName()`，改字段会让它回退（故此处不写死行号，防漂移）。
-            holder.binding.text.setText(episodeLabel(item.getName()));
+            holder.binding.text.setText(EpisodeNameUtil.episodeLabel(item.getName()));
             holder.binding.text.setSelected(item.isSelected());
             holder.binding.text.setOnClickListener(v -> play(item));
             // 集数网格焦点=预览跟随（节流见 previewDelay，v1.9 表）

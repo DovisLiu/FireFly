@@ -64,4 +64,18 @@ public class Migrations {
             database.execSQL("ALTER TABLE Keep ADD COLUMN vodRemarks TEXT");
         }
     };
+
+    /**
+     * β35 模块 A（36→37）：给收藏表补「源给的更新备注」列 vodShowRemarks——收藏卡左上的角标原文
+     * （源给"更新至20"就显"更新至20"、给"评分: 8.8"就显评分），与网格卡同文本口径。
+     *  · 可空、**不给 DEFAULT**：ADD COLUMN 不重写现有行，老收藏行取回 NULL ⇒ 渲染层回落旧列 vodRemarks
+     *    解析「第N集」，再解析不出即隐藏角标，绝不出现空角标／错位角标；
+     *  · History 本轮**不加列**（右上取消后该表新列无消费方，A 已收窄并单列报刘先生）。
+     */
+    public static final Migration MIGRATION_36_37 = new Migration(36, 37) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            database.execSQL("ALTER TABLE Keep ADD COLUMN vodShowRemarks TEXT");
+        }
+    };
 }

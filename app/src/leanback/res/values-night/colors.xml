@@ -7,4 +7,5 @@
          ⇒ 图自带半透明，压在 bg_page(#14161A) 上实测亮度仅 101（C 的 α 取证）；
          ImageView 无法提高已烘焙进图的 alpha，故走叠加提亮。最终值需 C 真机取样校准。 -->
     <color name="nav_logo_tint">#CCFFFFFF</color>
+    <!-- β37 R1：容器框夜档改走 main 玻璃四 token（无 night 覆盖⇒日夜同一份值），本文件 group_container 夜档同批删除。 -->
 </resources>

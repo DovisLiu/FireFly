@@ -160,7 +160,7 @@
     <color name="detail_item_text">#FF3A3F45</color>
     <color name="detail_focus_bg">#FF1B2026</color>
     <color name="detail_focus_text">#FFFFFFFF</color>
-    <color name="detail_current_bg">#FFE3E7EC</color>
+    <color name="detail_current_bg">#FFC7D1DC</color>
     <color name="detail_current_stroke">#FF6B7480</color>
     <color name="detail_current_text">#FF111111</color>
     <!-- 聚焦附加＝1.5px 外发光（09 §九.2）。shape 画不出真模糊、API 28 也无 RenderEffect（T-316 判据已认模拟），

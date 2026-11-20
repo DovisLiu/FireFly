@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- β35 模块 E 建（实色底）；β37 R1（刘先生 beta2 反馈②：三容器底＝上方播放/收藏/换源按钮底色）改：
+     容器底改用按钮常态档（selector_detail_button.xml :33-55）的**同一套玻璃 token**——
+     底层 detail_glass_fill 实底＋detail_glass_stroke 描边，上层 detail_glass_top→detail_glass_bottom 纵向渐变。
+     四枚 token 在 main/res/values/colors.xml 单份声明、无 night 覆盖 ⇒ 日间/夜间自动一致，
+     本件不再需要 group_container 两档彩色值（leanback values 两行同批删除；mobile 同名件与 token 独立，一字未动）。
+     圆角仍 16dp（容器尺度，较 chip 的 14dp 略大）；chip 仍用 selector_detail_pill，本件只做组框。 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/detail_glass_fill" />
+            <corners android:radius="16dp" />
+            <stroke
+                android:width="@dimen/detail_glass_stroke"
+                android:color="@color/detail_glass_stroke" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="linear"
+                android:angle="270"
+                android:startColor="@color/detail_glass_top"
+                android:endColor="@color/detail_glass_bottom" />
+            <corners android:radius="16dp" />
+        </shape>
+    </item>
+</layer-list>
