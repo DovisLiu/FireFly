@@ -34,6 +34,8 @@ import cat.ereza.customactivityoncrash.config.CaocConfig;
 
 public class Startup implements Initializer<Void> {
 
+    private static final boolean SHOW_EXIT_REASON_DIALOG = false;
+
     // 主循环救援限流：30 秒窗口内最多救援 10 次，超出视为崩溃风暴，交回 CAOC
     private static int rescueCount;
     private static long windowStart;
@@ -52,13 +54,13 @@ public class Startup implements Initializer<Void> {
 
     /**
      * 启动时检查上次进程退出原因（Android 11+ 官方 API）。
-     * 若为异常退出（原生崩溃/信号/ANR 等），等首个 Activity 就绪后弹出完整详情对话框
-     * （Toast 显示不全），支持一键复制全部内容，便于取证"闪退无崩溃页"类问题。
+     * 异常退出信息继续写日志；下次启动弹窗由代码开关临时关闭，保留 CAOC 与主循环救援。
      */
     private void reportLastExit() {
         if (!ExitInfo.lastExitAbnormal()) return;
         String info = ExitInfo.describe();
         Log.e("TV", "Last abnormal exit:\n" + info);
+        if (!SHOW_EXIT_REASON_DIALOG) return;
         App.get().registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             @Override
             public void onActivityResumed(@NonNull Activity activity) {

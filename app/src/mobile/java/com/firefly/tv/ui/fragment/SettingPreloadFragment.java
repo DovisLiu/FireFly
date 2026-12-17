@@ -10,6 +10,11 @@ import androidx.viewbinding.ViewBinding;
 
 import com.firefly.tv.R;
 import com.firefly.tv.databinding.FragmentSettingPreloadBinding;
+import com.firefly.tv.player.PlayerManager;
+import com.firefly.tv.player.config.EffectiveConfig;
+import com.firefly.tv.server.Server;
+import com.firefly.tv.service.PlaybackService;
+import com.firefly.tv.setting.PerformanceSetting;
 import com.firefly.tv.setting.PlayerSetting;
 import com.firefly.tv.setting.PreloadSetting;
 import com.firefly.tv.setting.Setting;
@@ -44,44 +49,83 @@ public class SettingPreloadFragment extends BaseFragment {
         mBinding.toolbar.setNavigationOnClickListener(v -> ((HomeActivity) requireActivity()).change(1));
         mBinding.preload.setOnClickListener(this::setPreload);
         mBinding.preloadNext.setOnClickListener(this::setPreloadNext);
+        mBinding.decoderPrewarm.setOnClickListener(this::setDecoderPrewarm);
         mBinding.preloadSize.setOnClickListener(view -> PreloadDialog.show(this, PreloadDialog.SIZE));
         mBinding.preloadTime.setOnClickListener(view -> PreloadDialog.show(this, PreloadDialog.TIME));
         mBinding.preloadThread.setOnClickListener(view -> PreloadDialog.show(this, PreloadDialog.THREADS));
         // β34 B1：二级页各选项行挂与一级同款方向性玻璃边。
         mBinding.preload.setForeground(new GlassEdgeDrawable(requireContext(), R.color.glass_edge_bright, R.color.glass_edge_dim, R.dimen.radius_setting_row));
         mBinding.preloadNext.setForeground(new GlassEdgeDrawable(requireContext(), R.color.glass_edge_bright, R.color.glass_edge_dim, R.dimen.radius_setting_row));
+        mBinding.decoderPrewarm.setForeground(new GlassEdgeDrawable(requireContext(), R.color.glass_edge_bright, R.color.glass_edge_dim, R.dimen.radius_setting_row));
         mBinding.preloadSize.setForeground(new GlassEdgeDrawable(requireContext(), R.color.glass_edge_bright, R.color.glass_edge_dim, R.dimen.radius_setting_row));
         mBinding.preloadTime.setForeground(new GlassEdgeDrawable(requireContext(), R.color.glass_edge_bright, R.color.glass_edge_dim, R.dimen.radius_setting_row));
         mBinding.preloadThread.setForeground(new GlassEdgeDrawable(requireContext(), R.color.glass_edge_bright, R.color.glass_edge_dim, R.dimen.radius_setting_row));
     }
 
+    private EffectiveConfig sessionConfig() {
+        PlaybackService service = Server.get().getService();
+        PlayerManager player = service == null ? null : service.player();
+        return player == null ? null : player.getEffectiveConfig();
+    }
+
+    private boolean isLightweight(EffectiveConfig config) {
+        return config == null ? PerformanceSetting.isLightweight() : config.lightweight;
+    }
+
     private void refresh() {
-        mBinding.preloadText.setText(Setting.getSwitch(PreloadSetting.isEnabled()));
-        mBinding.preloadNextText.setText(Setting.getSwitch(PreloadSetting.isNextEpisodeEnabled()));
+        EffectiveConfig config = sessionConfig();
+        boolean lightweight = isLightweight(config);
+        String takeover = getString(R.string.player_perf_lightweight_takeover);
+        mBinding.preloadText.setText(lightweight ? takeover : Setting.getSwitch(config == null ? PreloadSetting.isEnabled() : config.preloadEnabled));
+        mBinding.preloadNextText.setText(lightweight ? takeover : Setting.getSwitch(config == null ? PreloadSetting.isNextEpisodeEnabled() : config.nextEpisodePreloadEnabled));
+        mBinding.decoderPrewarmText.setText(lightweight ? takeover : Setting.getSwitch(config == null ? PerformanceSetting.isDecoderPrewarm() : config.decoderPrewarm));
         setPreloadThreadsText();
         setPreloadSizeText();
         setPreloadTimeText();
-        setVisible();
+        setVisible(config, lightweight);
     }
 
-    private void setVisible() {
-        boolean exo = PlayerSetting.isExo();
-        boolean preload = PreloadSetting.isEnabled();
-        mBinding.preloadTime.setVisibility(preload ? View.VISIBLE : View.GONE);
-        mBinding.preloadNext.setVisibility(preload && exo ? View.VISIBLE : View.GONE);
-        mBinding.preloadSize.setVisibility(preload && exo ? View.VISIBLE : View.GONE);
-        mBinding.preloadThread.setVisibility(preload && exo ? View.VISIBLE : View.GONE);
+    private void setVisible(EffectiveConfig config, boolean lightweight) {
+        boolean exo = config == null ? PlayerSetting.isExo() : config.engineType == PlayerSetting.ENGINE_EXO;
+        boolean preload = config == null ? PreloadSetting.isEnabled() : config.preloadEnabled;
+        boolean next = config == null ? PreloadSetting.isNextEpisodeEnabled() : config.nextEpisodePreloadEnabled;
+        boolean prewarmVisible = !lightweight && exo && preload && next;
+        mBinding.preloadTime.setVisibility(!lightweight && preload ? View.VISIBLE : View.GONE);
+        mBinding.preloadNext.setVisibility(!lightweight && preload && exo ? View.VISIBLE : View.GONE);
+        mBinding.decoderPrewarm.setVisibility(prewarmVisible ? View.VISIBLE : View.GONE);
+        mBinding.preloadSize.setVisibility(!lightweight && preload && exo ? View.VISIBLE : View.GONE);
+        mBinding.preloadThread.setVisibility(!lightweight && preload && exo ? View.VISIBLE : View.GONE);
     }
 
     private void setPreload(View view) {
+        if (isLightweight(sessionConfig())) {
+            refresh();
+            return;
+        }
         PreloadSetting.putEnabled(!PreloadSetting.isEnabled());
-        mBinding.preloadText.setText(Setting.getSwitch(PreloadSetting.isEnabled()));
-        setVisible();
+        refresh();
     }
 
     private void setPreloadNext(View view) {
+        if (isLightweight(sessionConfig())) {
+            refresh();
+            return;
+        }
         PreloadSetting.putNextEpisodeEnabled(!PreloadSetting.isNextEpisodeEnabled());
-        mBinding.preloadNextText.setText(Setting.getSwitch(PreloadSetting.isNextEpisodeEnabled()));
+        refresh();
+    }
+
+    private void setDecoderPrewarm(View view) {
+        EffectiveConfig config = sessionConfig();
+        boolean exo = config == null ? PlayerSetting.isExo() : config.engineType == PlayerSetting.ENGINE_EXO;
+        boolean preload = config == null ? PreloadSetting.isEnabled() : config.preloadEnabled;
+        boolean next = config == null ? PreloadSetting.isNextEpisodeEnabled() : config.nextEpisodePreloadEnabled;
+        if (isLightweight(config) || !exo || !preload || !next) {
+            refresh();
+            return;
+        }
+        PerformanceSetting.putDecoderPrewarm(!PerformanceSetting.isDecoderPrewarm());
+        refresh();
     }
 
     public void setPreload(int type, int value) {

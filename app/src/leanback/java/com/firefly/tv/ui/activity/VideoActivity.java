@@ -64,6 +64,7 @@ import com.firefly.tv.playback.vod.VodPlayRequest;
 import com.firefly.tv.playback.vod.VodPlaybackController;
 import com.firefly.tv.playback.vod.VodPlaybackHost;
 import com.firefly.tv.playback.vod.VodPlaybackMedia;
+import com.firefly.tv.player.config.EffectiveConfig;
 import com.firefly.tv.player.media.PlaySpec;
 import com.firefly.tv.service.PlaybackService;
 import com.firefly.tv.setting.DanmakuSetting;
@@ -178,8 +179,21 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
      * `fromDetail` 布尔位保留，但用途只剩 β4 的「详情点播放即全屏」判定（initView 里 `isFromDetail()`）；
      * BACK 不再读它，也不再补开详情页——栈下本来就压着那张详情页，`finish` 天然回去。
      */
-    public static void startFromDetail(Activity activity, String key, String id, String name, String pic, String mark) {
-        start(activity, key, id, name, pic, mark, false, false, "detail");
+    public static void startFromDetail(Activity activity, String key, String id, String name, String pic, String mark,
+                                       String flag, String episodeUrl) {
+        Intent intent = new Intent(activity, VideoActivity.class);
+        intent.putExtra("collect", false);
+        intent.putExtra("cast", false);
+        intent.putExtra("mark", mark);
+        intent.putExtra("name", name);
+        intent.putExtra("pic", pic);
+        intent.putExtra("key", key);
+        intent.putExtra("id", id);
+        intent.putExtra("fromDetail", true);
+        intent.putExtra("source", "detail");
+        intent.putExtra("explicitFlag", flag);
+        intent.putExtra("explicitEpisodeUrl", episodeUrl);
+        activity.startActivity(intent);
     }
 
     private static void start(Activity activity, String key, String id, String name, String pic, String mark, boolean collect, boolean cast, String source) {
@@ -245,6 +259,19 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         String key = Objects.toString(intent.getStringExtra("key"), "");
         String id = Objects.toString(intent.getStringExtra("id"), "");
         return TextUtils.equals(key, getKey()) && TextUtils.equals(id, getId());
+    }
+
+    @Override
+    public VodPlayRequest getExplicitEpisodeRequest() {
+        String flag = Objects.toString(getIntent().getStringExtra("explicitFlag"), "");
+        String url = Objects.toString(getIntent().getStringExtra("explicitEpisodeUrl"), "");
+        if (!getIntent().getBooleanExtra("fromDetail", false)) return null;
+        return VodPlayRequest.explicit(getKey(), flag, url, getMark());
+    }
+
+    @Override
+    public void showEpisodeResolutionError() {
+        showError(getString(R.string.error_episode_unavailable));
     }
 
     @Override
@@ -530,6 +557,13 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     @Override
+    public boolean isPerformanceFallbackEnabled() {
+        if (service() == null || !isOwner()) return false;
+        EffectiveConfig config = player().getEffectiveConfig();
+        return config.lightweight || config.adaptiveDowngrade;
+    }
+
+    @Override
     public boolean isHostFinishing() {
         return isFinishing() || isDestroyed();
     }
@@ -802,6 +836,11 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     }
 
     @Override
+    public void showSwitchParse(Parse parse) {
+        Notify.show(getString(R.string.play_switch_parse, parse.getName()));
+    }
+
+    @Override
     public void showSwitchSource(Vod item) {
         Notify.show(getString(R.string.play_switch_site, item.getSiteName()));
     }
@@ -932,7 +971,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
     @Override
     public void onRevSort() {
         mVod.setRevSort(!mHistory.isRevSort());
-        mVod.reverseEpisode(false);
+        mVod.reverseEpisode(false, true);
     }
 
     @Override

@@ -82,6 +82,7 @@ import com.firefly.tv.playback.vod.VodPlayRequest;
 import com.firefly.tv.playback.vod.VodPlaybackController;
 import com.firefly.tv.playback.vod.VodPlaybackHost;
 import com.firefly.tv.playback.vod.VodPlaybackMedia;
+import com.firefly.tv.player.config.EffectiveConfig;
 import com.firefly.tv.player.media.PlaySpec;
 import com.firefly.tv.service.PlaybackService;
 import com.firefly.tv.setting.DanmakuSetting;
@@ -241,6 +242,12 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
         String key = Objects.toString(intent.getStringExtra("key"), "");
         String id = Objects.toString(intent.getStringExtra("id"), "");
         return TextUtils.equals(key, getKey()) && TextUtils.equals(id, getId());
+    }
+
+    @Override
+    public void showEpisodeResolutionError() {
+        showError(getString(R.string.error_episode_unavailable));
+        mBinding.swipeLayout.setEnabled(true);
     }
 
     @Override
@@ -556,6 +563,13 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     @Override
+    public boolean isPerformanceFallbackEnabled() {
+        if (service() == null || !isOwner()) return false;
+        EffectiveConfig config = player().getEffectiveConfig();
+        return config.lightweight || config.adaptiveDowngrade;
+    }
+
+    @Override
     public boolean isHostFinishing() {
         return isFinishing() || isDestroyed();
     }
@@ -864,6 +878,11 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     }
 
     @Override
+    public void showSwitchParse(Parse parse) {
+        Notify.show(getString(R.string.play_switch_parse, parse.getName()));
+    }
+
+    @Override
     public void showSwitchSource(Vod item) {
         Notify.show(getString(R.string.play_switch_site, item.getSiteName()));
     }
@@ -1040,7 +1059,18 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
     /** 三钮里那颗"播放"＝播当前选中集（沿用原详情页 playCurrent 语义；空列表早退，不碰播放控制器） */
     private void playCurrent() {
         if (mEpisodeAdapter.isEmpty()) return;
-        onItemClick(mEpisodeAdapter.getItems().get(mEpisodeAdapter.getPosition()));
+        Episode target = null;
+        for (Episode episode : mEpisodeAdapter.getItems()) {
+            if (episode.isSelected()) {
+                target = episode;
+                break;
+            }
+        }
+        if (target == null) {
+            showError(getString(R.string.detail_select_episode_first));
+            return;
+        }
+        onItemClick(target);
     }
 
     /** 简介弹层（原详情页搬入）＝人员全文＋简介全文，人员段在前、空一行；两者皆空直接早退。β30 A5＝简介›入口复用此弹层（含演员表）。 */
@@ -1073,7 +1103,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, C
 
     private void onReverse() {
         mVod.setRevSort(!mHistory.isRevSort());
-        mVod.reverseEpisode(false);
+        mVod.reverseEpisode(false, true);
     }
 
     private boolean onChange() {

@@ -3,6 +3,8 @@ package com.firefly.tv.bean;
 import android.net.Uri;
 import android.util.Log;
 
+import androidx.media3.common.C;
+
 /**
  * Round 36（T-149/T-150/T-146）统一日志出口 —— 第五个调试 tag **FireFlyDetail**。
  *
@@ -16,6 +18,10 @@ import android.util.Log;
  * 分支必打原则：**每个分支各打一行，"没走到/被跳过"的分支也要有对应日志**，
  * 否则 C 看到 0 条日志时分不清"分支没走到"还是"代码根本没编进包"（红线 §二.11）。
  */
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.List;
+
 public final class DetailLog {
 
     /** 详情页/取图链路调试 tag（02 手册第六节 tag 清单本轮新增第 5 个）。 */
@@ -126,6 +132,88 @@ public final class DetailLog {
             host = null;
         }
         return "host=" + (host == null ? "none" : host) + " len=" + url.length();
+    }
+
+    public static void flagState(int committedFlag, int focusFlag, String confirmAction, boolean browseOnly) {
+        Log.d(TAG, "flagState committedFlag=" + committedFlag + " focusFlag=" + focusFlag
+                + " confirmAction=" + confirmAction + " browseOnly=" + browseOnly);
+    }
+
+    public static void episodeOrder(String orderMode, boolean reversed, List<EpisodeOrder.Position> positions) {
+        for (EpisodeOrder.Position position : positions) {
+            Log.d(TAG, "episodeOrder orderMode=" + orderMode + " originalPosition=" + position.originalPosition()
+                    + " sortedPosition=" + position.sortedPosition() + " number=" + position.number() + " reversed=" + reversed);
+        }
+    }
+
+    public static void episodeResolution(String stage, Episode clicked, Episode resolved, EpisodeOrder.MatchResult match,
+                                         String requestedUrl, String resolvedUrl, int fromNumber, int targetNumber) {
+        Log.d(TAG, "episodeResolve stage=" + stage
+                + " clickedEpisodeName=" + token(clicked == null ? "" : clicked.getName())
+                + " clickedEpisodeUrl=" + urlRef(requestedUrl)
+                + " resolvedEpisodeUrl=" + urlRef(resolvedUrl)
+                + " matchMode=" + match.matchMode() + " fallbackReason=" + match.fallbackReason()
+                + " ambiguous=" + match.ambiguous() + " fromEpisodeNumber=" + fromNumber
+                + " targetEpisodeNumber=" + targetNumber + " lineDefaultMatchMode=" + match.matchMode());
+    }
+
+    private static String token(String value) {
+        String text = value == null ? "" : value.replaceAll("\\s+", "_");
+        return text.length() > 80 ? text.substring(0, 80) : text;
+    }
+
+    private static String urlRef(String url) {
+        if (url == null || url.isEmpty()) return "none";
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(url.getBytes(StandardCharsets.UTF_8));
+            StringBuilder ref = new StringBuilder("sha256:");
+            for (int i = 0; i < 6; i++) ref.append(String.format("%02x", digest[i] & 0xff));
+            return ref + ":len=" + url.length();
+        } catch (Exception e) {
+            return "unavailable:len=" + url.length();
+        }
+    }
+
+    public static void detailResume(History history, Episode resolved, int localOldNumber, int syncedNumber,
+                                    boolean waitedSave, String result, String reason) {
+        Log.d(TAG, "stage=detail_resume historyFlag=" + (history == null ? "none" : token(history.getVodFlag()))
+                + " historyEpisodeNumber=" + (history == null ? -1 : history.getEpisode().getNumber())
+                + " historyEpisodeUrl=" + urlRef(history == null ? "" : history.getEpisodeUrl())
+                + " localOldEpisodeNumber=" + localOldNumber + " syncedEpisodeNumber=" + syncedNumber
+                + " waitedSave=" + waitedSave + " result=" + result + " reason=" + reason);
+    }
+
+    public static void progressSave(History history, boolean exit, long position, long duration, String reason) {
+        Log.d(TAG, "stage=progress_save flag=" + (history == null ? "none" : token(history.getVodFlag()))
+                + " episodeName=" + (history == null ? "none" : token(history.getVodRemarks()))
+                + " episodeNumber=" + (history == null ? -1 : history.getEpisode().getNumber())
+                + " position=" + position + " duration=" + duration
+                + " episodeUrl=" + urlRef(history == null ? "" : history.getEpisodeUrl())
+                + " exit=" + exit + " reason=" + reason);
+    }
+
+    public static void progressRestore(History history, long startPosition, String matchMode) {
+        Log.d(TAG, "stage=progress_restore flag=" + (history == null ? "none" : token(history.getVodFlag()))
+                + " episodeName=" + (history == null ? "none" : token(history.getVodRemarks()))
+                + " episodeNumber=" + (history == null ? -1 : history.getEpisode().getNumber())
+                + " position=" + (history == null ? C.TIME_UNSET : history.getPosition())
+                + " duration=" + (history == null ? C.TIME_UNSET : history.getDuration())
+                + " startPosition=" + startPosition + " episodeUrl=" + urlRef(history == null ? "" : history.getEpisodeUrl())
+                + " matchMode=" + matchMode);
+    }
+
+    public static void progressReset(History history, Flag targetFlag, Episode targetEpisode,
+                                     String matchMode, String reason) {
+        Episode previous = history == null ? null : history.getEpisode();
+        Log.d(TAG, "stage=progress_reset previousFlag=" + (history == null ? "none" : token(history.getVodFlag()))
+                + " targetFlag=" + (targetFlag == null ? "none" : token(targetFlag.getFlag()))
+                + " previousEpisodeNumber=" + (previous == null ? -1 : previous.getNumber())
+                + " targetEpisodeNumber=" + (targetEpisode == null ? -1 : targetEpisode.getNumber())
+                + " position=" + (history == null ? C.TIME_UNSET : history.getPosition())
+                + " duration=" + (history == null ? C.TIME_UNSET : history.getDuration())
+                + " previousEpisodeUrl=" + urlRef(previous == null ? "" : previous.getUrl())
+                + " targetEpisodeUrl=" + urlRef(targetEpisode == null ? "" : targetEpisode.getUrl())
+                + " matchMode=" + matchMode + " reason=" + reason);
     }
 
     /** 长度兜底（null 安全，供 pick 日志用）。 */

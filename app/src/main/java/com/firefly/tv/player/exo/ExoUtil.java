@@ -26,11 +26,9 @@ import androidx.media3.exoplayer.util.EventLogger;
 
 import com.firefly.tv.App;
 import com.firefly.tv.BuildConfig;
+import com.firefly.tv.player.config.EffectiveConfig;
 import com.firefly.tv.player.engine.PlayerEngine;
 import com.firefly.tv.player.track.LangUtil;
-import com.firefly.tv.setting.DecodeSetting;
-import com.firefly.tv.setting.PlayerSetting;
-import com.firefly.tv.setting.SpeedSetting;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -38,12 +36,16 @@ import java.util.stream.Collectors;
 
 public class ExoUtil {
 
-    public static ExoPlayer buildPlayer(Player.Listener listener, DefaultPreloadManager.Builder preloadManagerBuilder) {
-        ExoPlayer.Builder playerBuilder = new ExoPlayer.Builder(App.get()).setSkipSilenceEnabled(SpeedSetting.isSkipSilence());
+    // 当前 media3 fork 未暴露 Player.WAKE_MODE_NETWORK；2 同时启用 WakeLock 与 WifiLock。
+    private static final int WAKE_MODE_NETWORK = 2;
+
+    public static ExoPlayer buildPlayer(Player.Listener listener, DefaultPreloadManager.Builder preloadManagerBuilder, EffectiveConfig config) {
+        ExoPlayer.Builder playerBuilder = new ExoPlayer.Builder(App.get()).setSkipSilenceEnabled(config.skipSilence);
         ExoPlayer player = preloadManagerBuilder.buildExoPlayer(playerBuilder);
         if (BuildConfig.DEBUG) player.addAnalyticsListener(new EventLogger());
         player.setAudioAttributes(AudioAttributes.DEFAULT, true);
         player.setHandleAudioBecomingNoisy(true);
+        player.setWakeMode(WAKE_MODE_NETWORK);
         player.setPlayWhenReady(true);
         player.addListener(listener);
         return player;
@@ -55,9 +57,12 @@ public class ExoUtil {
         return null;
     }
 
-    static LoadControl buildLoadControl(int maxPreloadBufferBytes) {
-        int buffer = PlayerSetting.getBuffer();
-        return new DefaultLoadControl.Builder().setBufferDurationsMs(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS * buffer, DefaultLoadControl.DEFAULT_MAX_BUFFER_MS * buffer, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS).setPlayerTargetBufferBytes(PlayerId.PRELOAD.name, maxPreloadBufferBytes).build();
+    static LoadControl buildLoadControl(int maxPreloadBufferBytes, EffectiveConfig config) {
+        return new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(config.minBufferMs, config.maxBufferMs, config.bufferForPlaybackMs, config.bufferForPlaybackAfterRebufferMs)
+                .setBackBuffer(config.backBufferMs, false)
+                .setPlayerTargetBufferBytes(PlayerId.PRELOAD.name, maxPreloadBufferBytes)
+                .build();
     }
 
     public static Map<String, String> extractHeaders(MediaItem item) {
@@ -66,60 +71,70 @@ public class ExoUtil {
         return extras.keySet().stream().filter(key -> extras.getString(key) != null).collect(Collectors.toMap(key -> key, extras::getString));
     }
 
-    static DecodeTrackSelector buildTrackSelector(int decode) {
+    static DecodeTrackSelector buildTrackSelector(int decode, EffectiveConfig config) {
+        return buildTrackSelector(decode, config, false);
+    }
+
+    static DecodeTrackSelector buildTrackSelector(int decode, EffectiveConfig config, boolean forceSoftware) {
         DecodeTrackSelector trackSelector = new DecodeTrackSelector(App.get());
         DefaultTrackSelector.Parameters.Builder builder = trackSelector.buildUponParameters();
-        if (DecodeSetting.isPreferAAC()) builder.setPreferredAudioMimeType(MimeTypes.AUDIO_AAC);
+        if (config.preferAac) builder.setPreferredAudioMimeType(MimeTypes.AUDIO_AAC);
         builder.setPreferredTextLanguages(LangUtil.getPreferredTextLanguages());
-        builder.setTunnelingEnabled(DecodeSetting.isTunnelingEnabled());
-        builder.setForceHighestSupportedBitrate(true);
+        builder.setTunnelingEnabled(config.tunneling);
+        builder.setForceHighestSupportedBitrate(config.forceHighest);
+        if (config.hasAdaptiveVideoLimit()) {
+            builder.setMaxVideoSize(config.maxVideoWidth, config.maxVideoHeight);
+            builder.setMaxVideoBitrate(config.maxVideoBitrate);
+            builder.setMaxVideoFrameRate(config.maxVideoFrameRate);
+            builder.setMaxAudioChannelCount(config.maxAudioChannels);
+            builder.setExceedVideoConstraintsIfNecessary(true);
+            builder.setExceedAudioConstraintsIfNecessary(true);
+        }
         trackSelector.setParameters(builder.build());
-        setDecodePreferences(trackSelector, decode);
+        setDecodePreferences(trackSelector, decode, config, forceSoftware);
         return trackSelector;
     }
 
-    static void setDecodePreferences(DecodeTrackSelector trackSelector, int decode) {
-        int audioDecode = isAudioSoftwareDecode(decode) ? PlayerEngine.SOFT : PlayerEngine.HARD;
-        int videoDecode = isVideoSoftwareDecode(decode) ? PlayerEngine.SOFT : PlayerEngine.HARD;
+    static void setDecodePreferences(DecodeTrackSelector trackSelector, int decode, EffectiveConfig config) {
+        setDecodePreferences(trackSelector, decode, config, false);
+    }
+
+    static void setDecodePreferences(DecodeTrackSelector trackSelector, int decode, EffectiveConfig config, boolean forceSoftware) {
+        int audioDecode = forceSoftware || (decode == PlayerEngine.SOFT && config.preferSoftwareAudio) ? PlayerEngine.SOFT : PlayerEngine.HARD;
+        int videoDecode = forceSoftware || (decode == PlayerEngine.SOFT && config.preferSoftwareVideo) ? PlayerEngine.SOFT : PlayerEngine.HARD;
         trackSelector.setRendererDecodePreferences(audioDecode, videoDecode);
     }
 
-    private static boolean isAudioSoftwareDecode(int decode) {
-        return decode == PlayerEngine.SOFT && DecodeSetting.isAudioPrefer();
+    static RenderersFactory buildRenderersFactory(EffectiveConfig config) {
+        return buildRenderersFactory(null, config);
     }
 
-    private static boolean isVideoSoftwareDecode(int decode) {
-        return decode == PlayerEngine.SOFT && DecodeSetting.isVideoPrefer();
-    }
-
-    static RenderersFactory buildRenderersFactory() {
-        return buildRenderersFactory(null);
-    }
-
-    static RenderersFactory buildRenderersFactory(AudioProcessor audioProcessor) {
+    static RenderersFactory buildRenderersFactory(AudioProcessor audioProcessor, EffectiveConfig config) {
         DefaultRenderersFactory factory = new DefaultRenderersFactory(App.get()) {
             @Override
             protected AudioSink buildAudioSink(@NonNull Context context, boolean enableFloatOutput, boolean enableAudioOutputPlaybackParams) {
-                return ExoUtil.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams, audioProcessor);
+                return ExoUtil.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams, audioProcessor, config);
             }
 
             @Override
             protected void buildAudioRenderers(@NonNull Context context, int extensionRendererMode, @NonNull androidx.media3.exoplayer.mediacodec.MediaCodecSelector mediaCodecSelector, boolean enableDecoderFallback, @NonNull AudioSink audioSink, @NonNull android.os.Handler eventHandler, @NonNull androidx.media3.exoplayer.audio.AudioRendererEventListener eventListener, @NonNull java.util.ArrayList<androidx.media3.exoplayer.Renderer> out) {
                 super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out);
-                // FFmpeg 音频软解（downmix 补丁版）：AC3/DTS 等设备硬解不支持时的兜底
+                if (!config.audioDecoderFallback) return;
                 try {
                     out.add(new androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer(eventHandler, eventListener, audioSink));
                 } catch (Throwable ignored) {
                 }
             }
         };
-        // media3 fork 无 setDolbyVisionOutputPolicy()，杜比视界输出策略降级为默认
-        return factory.setEnableDecoderFallback(true).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON);
+        return factory
+                .setEnableDecoderFallback(config.audioDecoderFallback)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+                .setDolbyVisionOutputPolicy(config.dolbyVisionOutputPolicy);
     }
 
-    private static AudioSink buildAudioSink(Context context, boolean enableFloatOutput, boolean enableAudioOutputPlaybackParams, AudioProcessor audioProcessor) {
+    private static AudioSink buildAudioSink(Context context, boolean enableFloatOutput, boolean enableAudioOutputPlaybackParams, AudioProcessor audioProcessor, EffectiveConfig config) {
         DefaultAudioSink.Builder builder = new DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput).setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParams);
-        if (!DecodeSetting.isAudioPassThrough()) builder.setAudioOutputProvider(new AudioTrackAudioOutputProvider.Builder(null).build());
+        if (!config.audioPassthrough) builder.setAudioOutputProvider(new AudioTrackAudioOutputProvider.Builder(null).build());
         if (audioProcessor != null) builder.setAudioProcessors(new AudioProcessor[]{audioProcessor});
         return builder.build();
     }

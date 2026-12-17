@@ -267,6 +267,11 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
         else hideFilter();
     }
 
+    /** β9 R3 只读：当前真在网格里的筛选行数（不改行构建，只供逐级回退留痕）。 */
+    public int getFilterRowCount() {
+        return filterVisible && mFilters != null ? mFilters.size() : 0;
+    }
+
     private void checkFilter() {
         int adapterSize = mAdapter.size();
         int filterSize = filterVisible ? mFilters.size() : 0;

@@ -3,14 +3,11 @@ package com.firefly.tv.player.exo;
 import androidx.annotation.NonNull;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
-import androidx.media3.database.StandaloneDatabaseProvider;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.cache.Cache;
 import androidx.media3.datasource.cache.CacheDataSource;
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
-import androidx.media3.datasource.cache.SimpleCache;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -22,31 +19,26 @@ import androidx.media3.extractor.ExtractorsFactory;
 import androidx.media3.extractor.ts.TsExtractor;
 
 import com.firefly.tv.App;
-import com.firefly.tv.setting.PreloadSetting;
-import com.firefly.tv.utils.FileUtil;
+import com.firefly.tv.player.config.EffectiveConfig;
+import com.firefly.tv.player.diag.DiagnosticDataSource;
+import com.firefly.tv.player.diag.PlaybackMetrics;
 import com.github.catvod.net.OkHttp;
-import com.github.catvod.utils.Path;
 
-import java.io.File;
 import java.util.Map;
 
 public class ExoMediaSourceFactory implements MediaSource.Factory {
-
-    private static final int CACHE_SPACE_PERCENT = 80;
-
-    private static StandaloneDatabaseProvider databaseProvider;
-    private static Cache cache;
 
     private final DefaultMediaSourceFactory defaultMediaSourceFactory;
     private HttpDataSource.Factory httpDataSourceFactory;
     private DataSource.Factory dataSourceFactory;
     private ExtractorsFactory extractorsFactory;
 
-    public ExoMediaSourceFactory() {
+    public ExoMediaSourceFactory(EffectiveConfig config) {
+        if (config.preloadEnabled) CacheMaintenance.prepare(null);
         defaultMediaSourceFactory = new DefaultMediaSourceFactory(getDataSourceFactory(), getExtractorsFactory());
     }
 
-    static MediaSourceFactorySupplier supplier() {
+    static MediaSourceFactorySupplier supplier(EffectiveConfig config) {
         return new MediaSourceFactorySupplier() {
             @NonNull
             @Override
@@ -62,7 +54,7 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
 
             @Override
             public MediaSource.Factory get() {
-                return new ExoMediaSourceFactory();
+                return new ExoMediaSourceFactory(config);
             }
         };
     }
@@ -71,24 +63,6 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
         HttpDataSource.Factory factory = new OkHttpDataSource.Factory(OkHttp.player());
         factory.setDefaultRequestProperties(headers);
         return new DefaultDataSource.Factory(App.get(), factory);
-    }
-
-    static synchronized Cache getCache() {
-        if (cache != null) return cache;
-        File dir = Path.exoCache();
-        return cache = new SimpleCache(dir, new LeastRecentlyUsedCacheEvictor(getMaxCacheSize(dir)), getDatabaseProvider());
-    }
-
-    private static StandaloneDatabaseProvider getDatabaseProvider() {
-        if (databaseProvider == null) databaseProvider = new StandaloneDatabaseProvider(App.get());
-        return databaseProvider;
-    }
-
-    private static long getMaxCacheSize(File dir) {
-        long usedBytes = FileUtil.getDirectorySize(dir);
-        long availableBytes = Math.max(0, FileUtil.getAvailableStorageSpace(dir));
-        long storageBudget = (usedBytes + availableBytes) * CACHE_SPACE_PERCENT / 100;
-        return Math.min(PreloadSetting.getSizeBytes(), storageBudget);
     }
 
     @NonNull
@@ -122,12 +96,31 @@ public class ExoMediaSourceFactory implements MediaSource.Factory {
     }
 
     private DataSource.Factory getDataSourceFactory() {
-        if (dataSourceFactory == null) dataSourceFactory = () -> getCacheDataSource(new DefaultDataSource.Factory(App.get(), getHttpDataSourceFactory())).createDataSource();
+        if (dataSourceFactory == null) dataSourceFactory = () -> {
+            DataSource.Factory upstream = new DefaultDataSource.Factory(App.get(), getHttpDataSourceFactory());
+            Cache cache = CacheMaintenance.isUsable() ? CacheMaintenance.getCache() : null;
+            DataSource source = cache == null ? upstream.createDataSource() : getCacheDataSource(upstream, cache).createDataSource();
+            return new DiagnosticDataSource(source, PlaybackMetrics.get().currentAttemptToken());
+        };
         return dataSourceFactory;
     }
 
-    private CacheDataSource.Factory getCacheDataSource(DataSource.Factory upstreamFactory) {
-        return new CacheDataSource.Factory().setCache(getCache()).setUpstreamDataSourceFactory(upstreamFactory).setCacheWriteDataSinkFactory(null).setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+    private CacheDataSource.Factory getCacheDataSource(DataSource.Factory upstreamFactory, Cache cache) {
+        return new CacheDataSource.Factory()
+                .setCache(cache)
+                .setUpstreamDataSourceFactory(upstreamFactory)
+                .setCacheWriteDataSinkFactory(null)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                .setEventListener(new CacheDataSource.EventListener() {
+                    @Override
+                    public void onCachedBytesRead(long cacheSpanIndex, long cachedBytes) {
+                        PlaybackMetrics.get().onCacheBytesRead(DiagnosticDataSource.currentAttemptToken(), cachedBytes);
+                    }
+
+                    @Override
+                    public void onCacheIgnored(int reason) {
+                    }
+                });
     }
 
     private HttpDataSource.Factory getHttpDataSourceFactory() {

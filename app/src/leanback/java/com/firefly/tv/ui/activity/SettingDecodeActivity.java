@@ -10,7 +10,12 @@ import androidx.viewbinding.ViewBinding;
 
 import com.firefly.tv.R;
 import com.firefly.tv.databinding.ActivitySettingDecodeBinding;
+import com.firefly.tv.player.PlayerManager;
+import com.firefly.tv.player.config.EffectiveConfig;
+import com.firefly.tv.server.Server;
+import com.firefly.tv.service.PlaybackService;
 import com.firefly.tv.setting.DecodeSetting;
+import com.firefly.tv.setting.PerformanceSetting;
 import com.firefly.tv.setting.PlayerSetting;
 import com.firefly.tv.setting.Setting;
 import com.firefly.tv.ui.base.BaseActivity;
@@ -31,7 +36,9 @@ public class SettingDecodeActivity extends BaseActivity {
 
     @Override
     protected void initView(Bundle savedInstanceState) {
-        (PlayerSetting.isExo() ? mBinding.tunnel : mBinding.audioPassThrough).requestFocus();
+        EffectiveConfig config = sessionConfig();
+        boolean exo = config == null ? PlayerSetting.isExo() : config.engineType == PlayerSetting.ENGINE_EXO;
+        (exo ? mBinding.tunnel : mBinding.audioPassThrough).requestFocus();
         setVisible();
         refresh();
     }
@@ -47,41 +54,72 @@ public class SettingDecodeActivity extends BaseActivity {
     }
 
     private void setVisible() {
-        boolean exo = PlayerSetting.isExo();
+        EffectiveConfig config = sessionConfig();
+        boolean exo = config == null ? PlayerSetting.isExo() : config.engineType == PlayerSetting.ENGINE_EXO;
         mBinding.aac.setVisibility(exo ? View.VISIBLE : View.GONE);
         mBinding.tunnel.setVisibility(exo ? View.VISIBLE : View.GONE);
         mBinding.audioPrefer.setVisibility(exo ? View.VISIBLE : View.GONE);
         mBinding.videoPrefer.setVisibility(exo ? View.VISIBLE : View.GONE);
     }
 
+    private EffectiveConfig sessionConfig() {
+        PlaybackService service = Server.get().getService();
+        PlayerManager player = service == null ? null : service.player();
+        return player == null ? null : player.getEffectiveConfig();
+    }
+
+    private boolean isLightweight(EffectiveConfig config) {
+        return config == null ? PerformanceSetting.isLightweight() : config.lightweight;
+    }
+
     private void refresh() {
-        mBinding.aacText.setText(Setting.getSwitch(DecodeSetting.isPreferAAC()));
-        mBinding.tunnelText.setText(Setting.getSwitch(DecodeSetting.isTunnel()));
-        mBinding.audioPreferText.setText(Setting.getSwitch(DecodeSetting.isAudioPrefer()));
-        mBinding.videoPreferText.setText(Setting.getSwitch(DecodeSetting.isVideoPrefer()));
+        EffectiveConfig config = sessionConfig();
+        boolean lightweight = isLightweight(config);
+        String takeover = getString(R.string.player_perf_lightweight_takeover);
+        mBinding.aacText.setText(lightweight ? takeover : Setting.getSwitch(config == null ? DecodeSetting.isPreferAAC() : config.preferAac));
+        mBinding.tunnelText.setText(lightweight ? takeover : Setting.getSwitch(config == null ? DecodeSetting.isTunnel() : config.tunneling));
+        mBinding.audioPreferText.setText(lightweight ? takeover : Setting.getSwitch(config == null ? DecodeSetting.isAudioPrefer() : config.preferSoftwareAudio));
+        mBinding.videoPreferText.setText(lightweight ? takeover : Setting.getSwitch(config == null ? DecodeSetting.isVideoPrefer() : config.preferSoftwareVideo));
         mBinding.dolbyVisionOutputText.setText(ResUtil.getStringArray(R.array.select_dolby_vision_output)[DecodeSetting.getDolbyVisionOutputPolicy()]);
-        mBinding.audioPassThroughText.setText(Setting.getSwitch(DecodeSetting.isAudioPassThrough()));
+        mBinding.audioPassThroughText.setText(lightweight ? takeover : Setting.getSwitch(config == null ? DecodeSetting.isAudioPassThrough() : config.audioPassthrough));
     }
 
     private void setTunnel(View view) {
-        if (PlayerSetting.isMpv()) return;
+        EffectiveConfig config = sessionConfig();
+        boolean exo = config == null ? PlayerSetting.isExo() : config.engineType == PlayerSetting.ENGINE_EXO;
+        if (!exo || isLightweight(config)) {
+            refresh();
+            return;
+        }
         DecodeSetting.putTunnel(!DecodeSetting.isTunnel());
-        mBinding.tunnelText.setText(Setting.getSwitch(DecodeSetting.isTunnel()));
+        refresh();
     }
 
     private void setAudioPassThrough(View view) {
+        if (isLightweight(sessionConfig())) {
+            refresh();
+            return;
+        }
         DecodeSetting.putAudioPassThrough(!DecodeSetting.isAudioPassThrough());
-        mBinding.audioPassThroughText.setText(Setting.getSwitch(DecodeSetting.isAudioPassThrough()));
+        refresh();
     }
 
     private void setAudioPrefer(View view) {
+        if (isLightweight(sessionConfig())) {
+            refresh();
+            return;
+        }
         DecodeSetting.putAudioPrefer(!DecodeSetting.isAudioPrefer());
-        mBinding.audioPreferText.setText(Setting.getSwitch(DecodeSetting.isAudioPrefer()));
+        refresh();
     }
 
     private void setVideoPrefer(View view) {
+        if (isLightweight(sessionConfig())) {
+            refresh();
+            return;
+        }
         DecodeSetting.putVideoPrefer(!DecodeSetting.isVideoPrefer());
-        mBinding.videoPreferText.setText(Setting.getSwitch(DecodeSetting.isVideoPrefer()));
+        refresh();
     }
 
     private void setDolbyVisionOutput(View view) {
@@ -91,7 +129,20 @@ public class SettingDecodeActivity extends BaseActivity {
     }
 
     private void setAAC(View view) {
+        if (isLightweight(sessionConfig())) {
+            refresh();
+            return;
+        }
         DecodeSetting.putPreferAAC(!DecodeSetting.isPreferAAC());
-        mBinding.aacText.setText(Setting.getSwitch(DecodeSetting.isPreferAAC()));
+        refresh();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (mBinding != null) {
+            setVisible();
+            refresh();
+        }
     }
 }

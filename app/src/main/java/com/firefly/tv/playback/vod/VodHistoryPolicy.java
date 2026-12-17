@@ -5,6 +5,7 @@ import android.text.TextUtils;
 import androidx.media3.common.C;
 
 import com.firefly.tv.api.config.VodConfig;
+import com.firefly.tv.bean.DetailLog;
 import com.firefly.tv.bean.Episode;
 import com.firefly.tv.bean.Flag;
 import com.firefly.tv.bean.History;
@@ -16,9 +17,11 @@ import com.firefly.tv.utils.Task;
 public class VodHistoryPolicy {
 
     public History findOrCreate(String key, String mark, Vod item) {
+        Task.awaitSerial();
         History history = History.find(key);
-        history = history == null ? create(key, item) : history;
-        if (!TextUtils.isEmpty(mark)) history.setVodRemarks(mark);
+        boolean created = history == null;
+        history = created ? create(key, item) : history;
+        if (created && !TextUtils.isEmpty(mark)) history.setVodRemarks(mark);
         if (Setting.isIncognito()) history.delete();
         history.setVodName(item.getName());
         return history;
@@ -48,6 +51,7 @@ public class VodHistoryPolicy {
 
     public void saveProgress(History history, boolean exit, long time, long position, long duration) {
         applyProgress(history, time, position, duration);
+        DetailLog.progressSave(history, exit, position, duration, exit ? "exit" : "manual");
         save(history, exit);
     }
 
@@ -64,24 +68,70 @@ public class VodHistoryPolicy {
     }
 
     public void saveCurrent(History history) {
+        saveCurrent(history, "current");
+    }
+
+    private void saveCurrent(History history, String reason) {
         if (history == null || Setting.isIncognito()) return;
+        if (history.canSave()) DetailLog.progressSave(history, false, history.getPosition(), history.getDuration(), reason);
         History copy = copyForSave(history);
         Task.executeSerial(copy::save);
     }
 
     public void updateEpisode(History history, Flag flag, Episode episode) {
         if (history == null || flag == null || episode == null) return;
-        boolean match = episode.matchesName(history.getEpisode());
-        if (!match) history.setPosition(C.TIME_UNSET);
-        if (!match) history.setDuration(C.TIME_UNSET);
+        Episode previous = history.getEpisode();
+        String previousFlag = history.getVodFlag();
+        if (previousFlag == null) previousFlag = "";
+        boolean lineUnknown = previousFlag.isEmpty();
+        boolean sameLine = !lineUnknown && previousFlag.equals(flag.getFlag());
+        String matchMode = "none";
+        boolean match = false;
+        if (sameLine) {
+            if (!episode.getUrl().isEmpty() && episode.getUrl().equals(previous.getUrl())) {
+                match = true;
+                matchMode = "url";
+            } else if (!previous.getName().isEmpty() && previous.getName().equals(episode.getName())
+                    && countName(flag, previous.getName()) == 1) {
+                match = true;
+                matchMode = "name_unique";
+            } else if (previous.getNumber() > 0 && previous.getNumber() == episode.getNumber()
+                    && countNumber(flag, previous.getNumber()) == 1) {
+                match = true;
+                matchMode = "number_unique";
+            }
+        }
+        if (!match) {
+            String reason = lineUnknown ? "legacy_line_unknown"
+                    : (!sameLine ? "line_changed" : "identity_unconfirmed");
+            resetProgress(history, flag, episode, matchMode, reason);
+        }
         history.setVodFlag(flag.getFlag());
         history.setVodRemarks(episode.getName());
         history.setEpisodeUrl(episode.getUrl());
     }
 
+    private static int countName(Flag flag, String name) {
+        int count = 0;
+        for (Episode item : flag.getEpisodes()) if (name.equals(item.getName())) count++;
+        return count;
+    }
+
+    private static int countNumber(Flag flag, int number) {
+        int count = 0;
+        for (Episode item : flag.getEpisodes()) if (item.getNumber() == number) count++;
+        return count;
+    }
+
+    private void resetProgress(History history, Flag flag, Episode episode, String matchMode, String reason) {
+        DetailLog.progressReset(history, flag, episode, matchMode, reason);
+        history.setPosition(C.TIME_UNSET);
+        history.setDuration(C.TIME_UNSET);
+    }
+
     public void updateProgress(History history, long time, long position, long duration) {
         applyProgress(history, time, position, duration);
-        if (history != null && history.canSave() && history.canScheduleSave()) saveCurrent(history);
+        if (history != null && history.canSave() && history.canScheduleSave()) saveCurrent(history, "throttled");
     }
 
     private void applyProgress(History history, long time, long position, long duration) {
@@ -97,6 +147,14 @@ public class VodHistoryPolicy {
     }
 
     public long startPositionMs(History history) {
-        return history == null ? C.TIME_UNSET : Math.max(history.getOpening(), history.getPosition());
+        if (history == null) return C.TIME_UNSET;
+        if (!history.canSave()) {
+            resetProgress(history, null, null, "none", "invalid_history");
+            DetailLog.progressRestore(history, C.TIME_UNSET, "invalid_history");
+            return C.TIME_UNSET;
+        }
+        long startPosition = Math.max(history.getOpening(), history.getPosition());
+        DetailLog.progressRestore(history, startPosition, "history_position");
+        return startPosition;
     }
 }

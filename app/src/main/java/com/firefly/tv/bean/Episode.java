@@ -27,7 +27,7 @@ public class Episode implements Parcelable, Diffable<Episode> {
     private boolean selected;
 
     private Episode(String name, String desc, String url) {
-        this.number = Util.getNumber(name);
+        this.number = EpisodeOrder.parseNumber(name);
         this.name = name;
         this.desc = desc;
         this.url = url;

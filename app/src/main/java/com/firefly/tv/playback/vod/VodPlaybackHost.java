@@ -5,6 +5,7 @@ import androidx.media3.common.MediaMetadata;
 import com.firefly.tv.bean.Episode;
 import com.firefly.tv.bean.Flag;
 import com.firefly.tv.bean.History;
+import com.firefly.tv.bean.Parse;
 import com.firefly.tv.bean.Result;
 import com.firefly.tv.bean.Site;
 import com.firefly.tv.bean.Vod;
@@ -25,9 +26,19 @@ public interface VodPlaybackHost {
 
     String getVodMark();
 
+    default VodPlayRequest getExplicitEpisodeRequest() {
+        return null;
+    }
+
+    void showEpisodeResolutionError();
+
     String getHistoryKey();
 
     boolean isSiteChangeable();
+
+    default boolean isPerformanceFallbackEnabled() {
+        return false;
+    }
 
     boolean isFromCollect();
 
@@ -120,6 +131,8 @@ public interface VodPlaybackHost {
     void showDetailMessage(String msg);
 
     void showSwitchLine(Flag flag);
+
+    void showSwitchParse(Parse parse);
 
     void showSwitchSource(Vod item);
 

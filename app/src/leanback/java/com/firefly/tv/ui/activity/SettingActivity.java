@@ -34,9 +34,14 @@ import com.firefly.tv.impl.DanmakuListener;
 import com.firefly.tv.impl.LiveListener;
 import com.firefly.tv.impl.SiteListener;
 import com.firefly.tv.impl.UaListener;
+import com.firefly.tv.player.PlayerManager;
+import com.firefly.tv.player.config.EffectiveConfig;
 import com.firefly.tv.player.mpv.MpvUtil;
+import com.firefly.tv.server.Server;
+import com.firefly.tv.service.PlaybackService;
 import com.firefly.tv.setting.DanmakuSetting;
 import com.firefly.tv.setting.LiveSetting;
+import com.firefly.tv.setting.PerformanceSetting;
 import com.firefly.tv.setting.PlayerSetting;
 import com.firefly.tv.setting.Setting;
 import com.firefly.tv.ui.custom.NavDelegate;
@@ -392,6 +397,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     protected void onResume() {
         super.onResume();
         mClock.start();
+        setPaneDetailTexts();
     }
 
     // β44 / B1 的原口径（在此保留、标注被实测推翻）：当时写"设置页＝一级页 ⇒ BACK 一律回首页；6 个子页属二级、
@@ -513,6 +519,13 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.size.setOnClickListener(this::setSize);
         mBinding.appearance.setOnClickListener(this::onAppearance);
         mBinding.engine.setOnClickListener(this::setEngine);
+        mBinding.lightweight.setOnClickListener(this::setLightweight);
+        mBinding.adaptiveDowngrade.setOnClickListener(this::setAdaptiveDowngrade);
+        mBinding.forceHighest.setOnClickListener(this::setForceHighest);
+        mBinding.decodeRetry.setOnClickListener(this::setDecodeRetry);
+        mBinding.autoSwitchEngine.setOnClickListener(this::setAutoSwitchEngine);
+        mBinding.frameRateMatching.setOnClickListener(this::setFrameRateMatching);
+        mBinding.audioDecoderFallback.setOnClickListener(this::setAudioDecoderFallback);
         mBinding.decode.setOnClickListener(this::onDecodeSetting);
         mBinding.adblock.setOnClickListener(this::setAdblock);
         mBinding.mpvConf.setOnClickListener(this::onMpvConf);
@@ -737,13 +750,17 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         engine = ResUtil.getStringArray(R.array.select_engine);
         render = ResUtil.getStringArray(R.array.select_render);
         scale = ResUtil.getStringArray(R.array.select_scale);
+        EffectiveConfig config = sessionConfig();
+        boolean lightweight = isLightweight(config);
+        int currentEngine = config == null ? PlayerSetting.getEngine() : config.engineType;
+        int currentRender = config == null ? PlayerSetting.getRender() : config.renderType;
         mBinding.sizeText.setText(size[PlayerSetting.getSize()]);
         mBinding.appearanceText.setText(ResUtil.getStringArray(R.array.select_appearance)[Setting.getThemeMode()]);
-        mBinding.engineText.setText(engine[PlayerSetting.getEngine()]);
-        mBinding.renderText.setText(render[PlayerSetting.getRender()]);
+        mBinding.engineText.setText(engine[currentEngine]);
+        mBinding.renderText.setText(lightweight ? getString(R.string.player_perf_lightweight_takeover) : render[currentRender]);
         mBinding.scaleText.setText(scale[PlayerSetting.getScale()]);
         mBinding.adblockText.setText(Setting.getSwitch(Setting.isAdblock()));
-        mBinding.bufferText.setText(String.valueOf(PlayerSetting.getBuffer()));
+        mBinding.bufferText.setText(lightweight ? getString(R.string.player_perf_lightweight_takeover) : String.valueOf(PlayerSetting.getBuffer()));
         mBinding.mpvVulkanText.setText(Setting.getSwitch(PlayerSetting.isMpvVulkan()));
         mBinding.mpvGpuNextText.setText(Setting.getSwitch(PlayerSetting.isMpvGpuNext()));
         mBinding.backgroundText.setText(Setting.getSwitch(PlayerSetting.isBackgroundOn()));
@@ -751,13 +768,79 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.danmakuApiText.setText(getApiStatus());
         mBinding.danmakuAutoText.setText(Setting.getSwitch(DanmakuSetting.isAuto()));
         mBinding.danmakuSpiderText.setText(Setting.getSwitch(DanmakuSetting.isSpiderFirst()));
+        refreshPerformanceTexts(config, lightweight);
         updatePlayerDetailVisibility();
         updateDanmakuVisibility();
     }
 
+    private EffectiveConfig sessionConfig() {
+        PlaybackService service = Server.get().getService();
+        PlayerManager player = service == null ? null : service.player();
+        return player == null ? null : player.getEffectiveConfig();
+    }
+
+    private boolean isLightweight(EffectiveConfig config) {
+        return config == null ? PerformanceSetting.isLightweight() : config.lightweight;
+    }
+
+    private void refreshPerformanceTexts() {
+        EffectiveConfig config = sessionConfig();
+        refreshPerformanceTexts(config, isLightweight(config));
+    }
+
+    private void refreshPerformanceTexts(EffectiveConfig config, boolean lightweight) {
+        mBinding.lightweightText.setText(Setting.getSwitch(lightweight));
+        mBinding.adaptiveDowngradeText.setText(Setting.getSwitch(config == null ? PerformanceSetting.isAdaptiveDowngrade() : config.adaptiveDowngrade));
+        mBinding.forceHighestText.setText(lightweight ? getString(R.string.player_perf_lightweight_takeover) : Setting.getSwitch(config == null ? PerformanceSetting.isForceHighest() : config.forceHighest));
+        mBinding.decodeRetryText.setText(Setting.getSwitch(config == null ? PerformanceSetting.isDecodeRetry() : config.decodeRetry));
+        mBinding.autoSwitchEngineText.setText(Setting.getSwitch(config == null ? PerformanceSetting.isAutoSwitchEngine() : config.autoSwitchEngine));
+        mBinding.frameRateMatchingText.setText(Setting.getSwitch(config == null ? PerformanceSetting.isFrameRateMatching() : config.frameRateMatching));
+        mBinding.audioDecoderFallbackText.setText(Setting.getSwitch(config == null ? PerformanceSetting.isAudioDecoderFallback() : config.audioDecoderFallback));
+    }
+
+    private void setLightweight(View view) {
+        PerformanceSetting.putLightweight(!PerformanceSetting.isLightweight());
+        setPaneDetailTexts();
+    }
+
+    private void setAdaptiveDowngrade(View view) {
+        PerformanceSetting.putAdaptiveDowngrade(!PerformanceSetting.isAdaptiveDowngrade());
+        refreshPerformanceTexts();
+    }
+
+    private void setForceHighest(View view) {
+        if (isLightweight(sessionConfig())) {
+            refreshPerformanceTexts();
+            return;
+        }
+        PerformanceSetting.putForceHighest(!PerformanceSetting.isForceHighest());
+        refreshPerformanceTexts();
+    }
+
+    private void setDecodeRetry(View view) {
+        PerformanceSetting.putDecodeRetry(!PerformanceSetting.isDecodeRetry());
+        refreshPerformanceTexts();
+    }
+
+    private void setAutoSwitchEngine(View view) {
+        PerformanceSetting.putAutoSwitchEngine(!PerformanceSetting.isAutoSwitchEngine());
+        refreshPerformanceTexts();
+    }
+
+    private void setFrameRateMatching(View view) {
+        PerformanceSetting.putFrameRateMatching(!PerformanceSetting.isFrameRateMatching());
+        refreshPerformanceTexts();
+    }
+
+    private void setAudioDecoderFallback(View view) {
+        PerformanceSetting.putAudioDecoderFallback(!PerformanceSetting.isAudioDecoderFallback());
+        refreshPerformanceTexts();
+    }
+
     /** 播放器明细可见性（与 SettingPlayerActivity.setVisible 同源：EXO 隐藏 mpv 项、Vulkan 仅 mpv+support 时显示） */
     private void updatePlayerDetailVisibility() {
-        boolean exo = PlayerSetting.isExo();
+        EffectiveConfig config = sessionConfig();
+        boolean exo = config == null ? PlayerSetting.isExo() : config.engineType == PlayerSetting.ENGINE_EXO;
         boolean vulkan = !exo && MpvUtil.isVulkanSupported();
         if (PlayerSetting.isBackgroundPiP()) PlayerSetting.putBackground(1);
         mBinding.mpvConf.setVisibility(exo ? View.GONE : View.VISIBLE);
@@ -777,11 +860,16 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     private void setPlaybackModeText() {
         engine = ResUtil.getStringArray(R.array.select_engine);
         render = ResUtil.getStringArray(R.array.select_render);
-        mBinding.engineText.setText(engine[PlayerSetting.getEngine()]);
-        mBinding.renderText.setText(render[PlayerSetting.getRender()]);
+        EffectiveConfig config = sessionConfig();
+        mBinding.engineText.setText(engine[config == null ? PlayerSetting.getEngine() : config.engineType]);
+        mBinding.renderText.setText(isLightweight(config) ? getString(R.string.player_perf_lightweight_takeover) : render[config == null ? PlayerSetting.getRender() : config.renderType]);
     }
 
     private void setRender(View view) {
+        if (isLightweight(sessionConfig())) {
+            setPaneDetailTexts();
+            return;
+        }
         int index = (PlayerSetting.getRender() + 1) % render.length;
         PlayerSetting.putRender(index);
         setPlaybackModeText();
@@ -818,11 +906,19 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     }
 
     private void onBuffer(View view) {
+        if (isLightweight(sessionConfig())) {
+            setPaneDetailTexts();
+            return;
+        }
         BufferDialog.show(this);
     }
 
     @Override
     public void setBuffer(int times) {
+        if (isLightweight(sessionConfig())) {
+            setPaneDetailTexts();
+            return;
+        }
         PlayerSetting.putBuffer(times);
         mBinding.bufferText.setText(String.valueOf(times));
     }

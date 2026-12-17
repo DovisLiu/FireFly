@@ -161,7 +161,7 @@ public class History implements Diffable<History> {
     }
 
     public String getVodFlag() {
-        return vodFlag;
+        return vodFlag == null ? "" : vodFlag;
     }
 
     public void setVodFlag(String vodFlag) {
@@ -385,20 +385,17 @@ public class History implements Diffable<History> {
 
     public void findEpisode(List<Flag> flags) {
         if (flags.isEmpty()) return;
-        setVodFlag(flags.get(0).getFlag());
-        if (!flags.get(0).getEpisodes().isEmpty()) setVodRemarks(flags.get(0).getEpisodes().get(0).getName());
         for (History item : findByName(getVodName())) {
             if (getPosition() >= 0) break;
-            for (Flag flag : flags) {
-                Episode episode = flag.find(item.getVodRemarks(), true);
-                if (episode == null) continue;
-                item.copyTo(this);
-                setVodFlag(flag.getFlag());
-                setPosition(item.getPosition());
-                setEpisodeUrl(episode.getUrl());
-                setVodRemarks(episode.getName());
-                break;
-            }
+            EpisodeOrder.FlagMatch match = EpisodeOrder.resolveHistory(flags, item.getVodFlag(),
+                    item.getEpisodeUrl(), item.getVodRemarks(), item.getEpisode().getNumber());
+            if (!match.found()) continue;
+            item.copyTo(this);
+            setVodFlag(flags.get(match.flagIndex()).getFlag());
+            setPosition(item.getPosition());
+            setEpisodeUrl(match.episode().getUrl());
+            setVodRemarks(match.episode().getName());
+            break;
         }
     }
 

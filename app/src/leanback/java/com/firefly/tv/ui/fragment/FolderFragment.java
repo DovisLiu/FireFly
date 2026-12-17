@@ -81,6 +81,12 @@ public class FolderFragment extends BaseFragment {
         Optional.ofNullable(getChild()).ifPresent(f -> f.toggleFilter(visible));
     }
 
+    /** β9 R3 只读：透出当前子页的筛选行数（行构建不动）。 */
+    public int getFilterRowCount() {
+        TypeFragment child = getChild();
+        return child == null ? 0 : child.getFilterRowCount();
+    }
+
     public void onRefresh() {
         Optional.ofNullable(getChild()).ifPresent(TypeFragment::onRefresh);
     }

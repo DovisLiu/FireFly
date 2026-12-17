@@ -290,29 +290,41 @@ public class VodActivity extends BaseActivity implements SiteListener, TypeAdapt
         // β39 / beta69 问题1（A 派单：点播页上翻越行）：**页内"上一行"优先**，排在上面的显形救援之前。
         // 旧顺序下这一把 UP 无论焦点在第几行都会先进救援分支（条件只看了 pager 有焦点＋分类栏不可见），
         // 而救援的 `requestFocus()` 在同帧刚显形时可能失败 ⇒ 焦点原地 ⇒ 探针判 edge-unchanged ⇒ 出导航。
-        // 现在：焦点在内容网格内且不是首行 ⇒ 由网格把上一行请回布局并交焦（`CustomVerticalGridView#carryUp`）；
-        // 首行（网格外层 position==0）不进这里，仍走下面的救援＋共享探针 ⇒ 三条体验一条不减：
-        // 首行向上进导航／分类栏可回退／长按（repeatCount>0）不重复接管。
+        // 现在：焦点在内容网格内且不是最上一行 ⇒ 由网格把上一行请回布局并交焦（`CustomVerticalGridView#carryUp`）；
+        // β9 R3：最上一行（网格外层 position==0）不再直接掉探针，而是先落分类栏 ⇒ 逐级回退不跳级：
+        // 内容最上一行 →（筛选行，若有）→ 分类栏 → 再 UP 才由共享探针交导航；长按（repeatCount>0）不重复接管。
         if (event.getAction() == KeyEvent.ACTION_DOWN && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP
                 && event.getRepeatCount() == 0) {
+            int filterRows = getFragment().getFilterRowCount();
             CustomVerticalGridView grid = contentGrid(getCurrentFocus());
-            if (grid != null && grid.carryUp()) {
+            if (grid != null && grid.carryUp(filterRows)) {
                 mCarryUpArmed = true;
                 return true;
             }
-        }
-        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP
-                && mBinding.pager.hasFocus() && mBinding.recycler.getVisibility() != View.VISIBLE) {
-            View from = mBinding.pager.findFocus();
-            mBinding.recycler.setVisibility(View.VISIBLE);
-            boolean moved = mBinding.recycler.requestFocus();
-            if (!moved) {   // 同帧刚显形可能还没布局 ⇒ 与仓内既有兜底同法补一帧
-                mBinding.recycler.post(() -> Log.d("FireFlyFocus", "focusMove from=noid to=recycler row=0 vis="
-                        + mBinding.recycler.requestFocus() + " page=vod mode=up -> bar (header was hidden, posted)"));
+            // β9 R3：焦点在内容区且**不在分类栏** ⇒ 这一把 UP 落分类栏（分类栏已可见时也必须先落它，
+            // 旧条件只看"分类栏不可见"，于是分类栏可见时直接掉进探针一把直落导航＝跳级）。
+            if (mBinding.pager.hasFocus() && !isFocusInBar()) {
+                View from = mBinding.pager.findFocus();
+                String step = grid == null ? "up step=pager -> bar"
+                        : (filterRows > 0 ? "up step=filter -> bar row=0 filterRows=" + filterRows
+                        : "up step=first-row -> filter row=none -> bar");
+                mBinding.recycler.setVisibility(View.VISIBLE);
+                boolean moved = mBinding.recycler.requestFocus();
+                if (!moved) {   // 同帧刚显形可能还没布局 ⇒ 与仓内既有兜底同法补一帧
+                    mBinding.recycler.post(() -> Log.d("FireFlyFocus", "focusMove from=noid to=recycler row=0 vis="
+                            + mBinding.recycler.requestFocus() + " page=vod mode=up -> bar (header was hidden, posted)"));
+                }
+                // β9 R4：补 pos=／carry=，让"确实到第 0 行才落分类栏"可自证——
+                // carryUp 返回 false 有四种成因（row-null／holder-null／first-row／不在网格），逐条留痕。
+                String trace = " pos=" + (grid == null ? "na" : String.valueOf(grid.carryOriginRow()))
+                        + " carry=" + (grid == null ? "not-in-grid" : grid.carryStatus());
+                Log.d("FireFlyFocus", step + trace + " focusMove from=" + viewName(from) + " to=recycler row=0 vis=" + moved
+                        + " page=vod mode=up -> bar");
+                // β9 R3：这一把 UP 的抬起一并吃掉——若 requestFocus 失败（分类栏未布局完）焦点仍在内容区，
+                // 探针会在 ACTION_UP 上判 `edge-unchanged` ⇒ UP_REVEAL ⇒ 一把送进导航，正好是本批要禁的跳级。
+                mCarryUpArmed = true;
+                return true;
             }
-            Log.d("FireFlyFocus", "focusMove from=" + viewName(from) + " to=recycler row=0 vis=" + moved
-                    + " page=vod mode=up -> bar (header was hidden)");
-            return true;
         }
         // β39 / beta69 问题1 的配套：交焦是延帧动作（25ms 起、最多再重试 3 次），抬起往往比它先到。
         // 这一把 UP 的抬起一律吃掉，否则探针在焦点还没落到上一行时就按 edge-unchanged 出导航
@@ -324,6 +336,11 @@ public class VodActivity extends BaseActivity implements SiteListener, TypeAdapt
         }
         // 别的键按下 ⇒ 标记作废，避免泄漏到下一把 UP 上误吃键。
         if (KeyUtil.isActionDown(event) && !KeyUtil.isUpKey(event)) mCarryUpArmed = false;
+        // β9 R4：逐级回退的最后一级留痕——分类栏 UP 交共享探针去导航（探针与 NavOverlay 判据一字未动）。
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP
+                && event.getRepeatCount() == 0 && isFocusInBar()) {
+            Log.d("FireFlyFocus", "up step=bar -> nav (probe)");
+        }
         int verdict = mOverlay.probeUp(event, getCurrentFocus());
         if (verdict == NavOverlay.UP_EAT) return true;
         if (verdict == NavOverlay.UP_REVEAL) return mOverlay.revealToPage();
@@ -338,6 +355,18 @@ public class VodActivity extends BaseActivity implements SiteListener, TypeAdapt
             view = parent;
         }
         return null;
+    }
+
+    /** β9 R3：焦点是否落在②分类栏（{@code @id/recycler}）内——区分"该落分类栏"与"该交探针去导航"。 */
+    private boolean isFocusInBar() {
+        View bar = mBinding.recycler;
+        View view = getCurrentFocus();
+        while (view != null) {
+            if (view == bar) return true;
+            if (!(view.getParent() instanceof View parent)) return false;
+            view = parent;
+        }
+        return false;
     }
 
     // TV 2.0 顶部胶囊导航路由（TopNavView.OnNavListener，§3.2 点播页导航高亮=点播）

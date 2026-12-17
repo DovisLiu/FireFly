@@ -7,6 +7,7 @@ import com.google.common.util.concurrent.FutureCallback;
 import com.google.common.util.concurrent.ListeningExecutorService;
 import com.google.common.util.concurrent.MoreExecutors;
 
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
@@ -46,6 +47,17 @@ public class Task {
 
     public static void executeSerial(Runnable task) {
         serialExecutor.execute(task);
+    }
+
+    public static void awaitSerial() {
+        try {
+            serialExecutor.submit(() -> { }).get();
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException(error);
+        } catch (ExecutionException error) {
+            throw new RuntimeException(error);
+        }
     }
 
     public static void schedule(Runnable task, long delay, TimeUnit unit) {

@@ -74,10 +74,13 @@ public class HistoryAdapter extends BaseDiffAdapter<History, HistoryAdapter.View
         holder.binding.name.setText(item.getVodName());
         // β35 模块 A：左上＝集号（与首页行 HistoryPresenter 同尺）；原「右上站点名」角标取消——
         // getSiteName() 不再进卡面，改 GONE；右下备注保持不显。
-        Integer episode = EpisodeNameUtil.episodeNumber(item.getVodRemarks());
-        String label = episode == null ? "" : "第" + episode + "集";
+        // β8 R1＋R2：左上字样＝详情页选集格同款 episodeLabel（前置白名单＋「第N集」＋后置尾串），角标与详情页同字样；
+        // 显隐只看文本空不空——解析不出集号也上屏（落回剥后原名），仅 vodRemarks 为空才 GONE。
+        String label = EpisodeNameUtil.episodeLabel(item.getVodRemarks());
         holder.binding.year.setText(label);
-        holder.binding.year.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
+        // β8 裁2：显隐判据走 `trim().isEmpty()`（纯空白不留一个只有背景的空胶囊），文本仍是未 trim 原值⇒与详情页逐字一致。
+        // 不用 String.isBlank()：那是 API 30＋，本包 minSdk 24、电视 Android 9／API 28，属 β27 同型的运行期 NoSuchMethodError 坑。
+        holder.binding.year.setVisibility(label.trim().isEmpty() ? View.GONE : View.VISIBLE);
         holder.binding.site.setVisibility(View.GONE);
         holder.binding.remark.setVisibility(View.GONE);
         holder.binding.delete.setVisibility(!delete ? View.GONE : View.VISIBLE);

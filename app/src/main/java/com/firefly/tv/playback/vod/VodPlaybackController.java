@@ -3,9 +3,11 @@ package com.firefly.tv.playback.vod;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
 
+import com.firefly.tv.R;
 import com.firefly.tv.api.config.VodConfig;
 import com.firefly.tv.bean.DetailLog;
 import com.firefly.tv.bean.Episode;
+import com.firefly.tv.bean.EpisodeOrder;
 import com.firefly.tv.bean.Flag;
 import com.firefly.tv.bean.History;
 import com.firefly.tv.bean.Keep;
@@ -13,8 +15,8 @@ import com.firefly.tv.bean.Parse;
 import com.firefly.tv.bean.Result;
 import com.firefly.tv.bean.Vod;
 import com.firefly.tv.playback.PlaybackResult;
+import com.firefly.tv.utils.ResUtil;
 
-import java.util.Collections;
 import java.util.List;
 
 public class VodPlaybackController {
@@ -38,6 +40,7 @@ public class VodPlaybackController {
     public void reset() {
         clearPreload();
         state.reset();
+        fallbackPolicy.reset();
     }
 
     public void checkId() {
@@ -57,6 +60,7 @@ public class VodPlaybackController {
         String key = host.getVodKey();
         String id = host.getVodId();
         state.setDetailRequest(key, id);
+        state.setDetailRestored(false);   // β11 R1c ＋ β13 L-β11-1：新一次详情解析开始 ⇒ 进入「在途」，detailLoaded／detailEmpty 任一结局即出在途
         host.requestDetail(key, id);
     }
 
@@ -163,27 +167,114 @@ public class VodPlaybackController {
         selectFlag(item, false);
     }
 
-    private void selectFlag(Flag item, boolean force) {
+    /** β11 R1d：自动兜底换线路（{@code VodFallbackPolicy}）。允许落首集，但必须提示，且不得把首集写成用户选中的历史。 */
+    public void selectFlagForFallback(Flag item) {
+        selectFlag(item, true);
+    }
+
+    private void selectFlag(Flag item, boolean auto) {
         if (!state.hasFlags()) return;
         Flag selected = resolveFlag(item);
-        if (!force && selected.isSelected()) return;
+        if (selected == null || selected.isSelected()) return;
+        if (selected.getEpisodes().isEmpty()) {
+            host.showEpisodeResolutionError();
+            return;
+        }
+        // β11 R1c：详情恢复**在途**时，线路行回调不得改写历史／切集／起播；该阶段也不得以 from == null 调 inherit。
+        // β13 L-β11-1：在途区间＝requestDetail 起，到 detailLoaded（恢复跑完）或 detailEmpty（结果为空／失败已终结）为止，
+        // 因此换源后详情为空不再永久卡在这道闸上。本闸命中仍**只打日志不弹提示**是有意的：
+        // 线路行首次渲染的回调会落在这里，弹提示会变成进场误报。
+        if (!auto && !state.isDetailRestored()) {
+            DetailLog.episodeResolution("line_switch_blocked", state.getEpisode(), null,
+                    EpisodeOrder.MatchResult.miss("detail_not_restored"), "", "", -1, -1);
+            return;
+        }
+        Episode from = state.getEpisode();
+        // β11 R1c：任何路径都不得以 from == null 调 inherit（inherit 内部本就返回 from_episode_missing，这里直接不调）。
+        EpisodeOrder.MatchResult match = from == null ? EpisodeOrder.MatchResult.miss("from_episode_missing")
+                : EpisodeOrder.inherit(from, selected.getEpisodes());
+        boolean inherited = match.found();
+        // β12 P1：只有手动路径「切线不选集」；自动兜底（auto）保持 β11 口径——落首集、写历史、起播。
+        if (!inherited && !auto) {
+            DetailLog.episodeResolution("line_switch_rejected", from, null, match, from == null ? "" : from.getUrl(), "",
+                    from == null ? -1 : from.getNumber(), -1);
+            switchLineWithoutEpisode(selected);
+            host.showDetailMessage(missingInLineMessage(from));
+            return;
+        }
+        if (!inherited) {
+            match = EpisodeOrder.selectedOrFirst(selected.getEpisodes());
+            if (!match.found()) {
+                host.showEpisodeResolutionError();
+                return;
+            }
+            host.showDetailMessage(ResUtil.getString(R.string.error_episode_line_fallback));
+        }
+        Episode target = match.episode();
+        saveCurrentHistory();
         clearPreload();
         for (Flag flag : state.getFlags()) flag.setSelected(selected);
+        for (Flag flag : state.getFlags()) flag.toggle(flag == selected, target);
+        // β11 R1d：自动兜底落首集时不得把首集写成「用户选中」的历史；继承成功才照旧写。
+        if (inherited) historyPolicy.updateEpisode(state.getHistory(), selected, target);
         host.renderFlagSelection(selected);
         host.renderEpisodes(selected.getEpisodes());
+        host.renderEpisodeSelection(target);
         host.renderQualityVisible(false);
-        seamless(selected);
+        DetailLog.episodeResolution("line_switch", from, target, match, from == null ? "" : from.getUrl(),
+                target.getUrl(), from == null ? -1 : from.getNumber(), target.getNumber());
+        announceEpisodeReady(selected, target);
+        playEpisode(target);
+    }
+
+    /**
+     * β12 P1：继承失败时只把「当前线路」切到用户点的那条 —— 新线路全部集不置选中、历史位归 -1，
+     * 因此 {@link VodPlaybackState#getEpisode()} 为 null（不写历史、不起播），但选集列表已可点。
+     * 其余线路的选中集保持原样，回切时仍能看到正在播的那一集。
+     */
+    private void switchLineWithoutEpisode(Flag selected) {
+        for (Flag flag : state.getFlags()) flag.setSelected(selected);
+        selected.setPosition(-1);
+        for (Episode episode : selected.getEpisodes()) episode.setSelected(false);
+        host.renderFlagSelection(selected);
+        host.renderEpisodes(selected.getEpisodes());
+    }
+
+    /** β11 R1a/R1b＋β12 P3：换线路继承失败提示。无当前集／有当前集但集号解析不出／有集号但新线路无此集，三种文案。 */
+    private String missingInLineMessage(Episode from) {
+        if (from == null) return ResUtil.getString(R.string.detail_select_episode_first);
+        int number = from.getNumber();
+        return number > 0 ? ResUtil.getString(R.string.error_episode_missing_in_line, number)
+                : ResUtil.getString(R.string.error_episode_unmatched_in_line);
+    }
+
+    /** β11 R2：起播提示统一出口——全屏才弹，同一集（线路名＋URL）只弹一次。 */
+    private void announceEpisodeReady(Flag flag, Episode episode) {
+        if (flag == null || episode == null || !host.isFullscreenForPlayback()) return;
+        String key = flag.getFlag() + "|" + episode.getUrl();
+        if (key.equals(state.getReadyAnnouncedKey())) return;
+        state.setReadyAnnouncedKey(key);
+        host.showEpisodeReady(episode);
     }
 
     public void selectEpisode(Episode item) {
-        if (!state.hasFlags()) return;
-        saveCurrentHistory();
+        if (!state.hasFlags() || item == null) return;
         Flag selected = state.getFlag();
-        for (Flag flag : state.getFlags()) flag.toggle(flag == selected, item);
-        historyPolicy.updateEpisode(state.getHistory(), state.getFlag(), item);
-        host.renderEpisodeSelection(item);
-        if (host.isFullscreenForPlayback()) host.showEpisodeReady(item);
-        playEpisode(item);
+        Episode target = findEpisode(selected, VodPlayRequest.create(host.getVodKey(), selected, item));
+        if (target == null) {
+            DetailLog.episodeResolution("click_rejected", item, null, EpisodeOrder.MatchResult.miss("not_in_selected_flag"),
+                    item.getUrl(), "", -1, item.getNumber());
+            host.showEpisodeResolutionError();
+            return;
+        }
+        saveCurrentHistory();
+        for (Flag flag : state.getFlags()) flag.toggle(flag == selected, target);
+        historyPolicy.updateEpisode(state.getHistory(), selected, target);
+        host.renderEpisodeSelection(target);
+        announceEpisodeReady(selected, target);
+        DetailLog.episodeResolution("click", item, target, EpisodeOrder.MatchResult.hit(target, "url", false, ""),
+                item.getUrl(), target.getUrl(), -1, target.getNumber());
+        playEpisode(target);
     }
 
     private void playEpisode(Episode item) {
@@ -234,9 +325,16 @@ public class VodPlaybackController {
 
     private void switchSource(Vod item, boolean autoFallback) {
         state.setAutoFallback(autoFallback);
+        // β13 C-1：saveCurrentHistory 必须在清 flags 之前——旧源进度要按旧源线路／选集身份落库，反过来就存成空。
         saveCurrentHistory();
         clearPreload();
         state.clearPlayRequest();
+        // β13 C-1：旧源线路列表到此为止。不清的话新源详情为空／三次自动兜底耗尽后页面仍留着旧源线路行，
+        // 而 β13 已在 detailEmpty 释放 R1c 闸，TV 线路行「焦点即触发」会切到旧线路并用「新 key＋旧 URL」请求、写历史。
+        // renderFlags 两端都是重置语义（FlagAdapter.addAll 先 clear 再 addAll＋notify；TV 空列表 GONE 整行，
+        // 手机 <2 GONE 整组），清空后线路行无可点项；新源详情正常时 applyDetail 会重新 setFlags＋renderFlags。
+        state.clearFlags();
+        host.renderFlags(state.getFlags());
         host.prepareSource(item);
         requestDetail();
     }
@@ -252,7 +350,16 @@ public class VodPlaybackController {
     public void playbackError(String msg) {
         clearPreload();
         host.resetPlaybackForError(msg);
-        fallbackPolicy.playbackError();
+        if (!host.isPerformanceFallbackEnabled()) fallbackPolicy.playbackError();
+        else if (host.isSiteChangeable() && consumeAutoFallbackCandidate()) fallbackPolicy.playbackError(true);
+    }
+
+    private boolean consumeAutoFallbackCandidate() {
+        return !host.isPerformanceFallbackEnabled() || state.consumeSourceFallbackCandidate();
+    }
+
+    private void showAutoFallbackExhausted() {
+        host.showDetailMessage(ResUtil.getString(R.string.play_auto_fallback_exhausted));
     }
 
     public void playbackEnded() {
@@ -260,7 +367,13 @@ public class VodPlaybackController {
     }
 
     public void replay() {
-        if (state.getHistory() != null) state.getHistory().setPosition(C.TIME_UNSET);
+        History history = state.getHistory();
+        if (history != null) {
+            DetailLog.progressReset(history, state.hasFlags() ? state.getFlag() : null,
+                    state.hasFlags() ? state.getEpisode() : null, "replay", "user_replay");
+            history.setPosition(C.TIME_UNSET);
+            history.setDuration(C.TIME_UNSET);
+        }
         if (host.isPlayerEmpty()) refresh();
         else host.replay(startPositionMs());
     }
@@ -315,16 +428,26 @@ public class VodPlaybackController {
     }
 
     public void reverseEpisode(boolean scroll) {
-        if (!state.hasFlags()) return;
-        for (Flag flag : state.getFlags()) reverseEpisodes(flag);
-        host.renderReverseEpisodes(state.getFlag().getEpisodes(), scroll);
+        reverseEpisode(scroll, false);
     }
 
-    private void reverseEpisodes(Flag flag) {
-        List<Episode> episodes = flag.getEpisodes();
-        int position = flag.getPosition();
-        Collections.reverse(episodes);
-        if (position >= 0 && position < episodes.size()) flag.setPosition(episodes.size() - position - 1);
+    public void reverseEpisode(boolean scroll, boolean refreshPreload) {
+        if (!state.hasFlags()) return;
+        if (refreshPreload) clearPreload();
+        boolean reversed = state.getHistory() != null && state.getHistory().isRevSort();
+        Episode current = state.getEpisode();
+        for (Flag flag : state.getFlags()) {
+            flag.sortEpisodes(reversed);
+            EpisodeOrder.OrderResult order = EpisodeOrder.sort(flag.getEpisodes(), false);
+            DetailLog.episodeOrder(order.orderMode(), reversed, order.positions());
+        }
+        if (current != null) {
+            Episode resolved = findEpisode(state.getFlag(), VodPlayRequest.create(host.getVodKey(), state.getFlag(), current));
+            state.getFlag().setPosition(resolved == null ? -1 : state.getFlag().getEpisodes().indexOf(resolved));
+            for (Episode episode : state.getFlag().getEpisodes()) episode.setSelected(episode == resolved);
+        }
+        host.renderReverseEpisodes(state.getFlag().getEpisodes(), scroll);
+        if (refreshPreload) preloadNextEpisode();
     }
 
     private void saveCurrentHistory() {
@@ -403,6 +526,11 @@ public class VodPlaybackController {
     }
 
     private void detailEmpty(boolean shouldFinish) {
+        // β13 L-β11-1：详情结果为空／失败＝本次恢复已经**结束**，「在途」语义到此为止。
+        // 不置回 true 的话，换源后详情为空时 detailRestored 永久 false，手动换线路一直被 R1c 闸静默丢弃
+        // （只打 line_switch_blocked，界面无任何反馈）。置位后按正常链走：继承成功照旧切集起播；
+        // 继承失败按 β12 P1 切线路＋渲染新线路选集＋提示手动选择；auto 兜底不受该闸影响，行为不变。
+        state.setDetailRestored(true);
         if (host.isFromCollect() || shouldFinish) host.finishVod();
         else showDetailFallback();
     }
@@ -416,14 +544,23 @@ public class VodPlaybackController {
     private void fallbackDetail(String name) {
         host.renderFallbackName(name);
         host.onDetailFallbackScheduled();
-        fallbackPolicy.emptyDetail();
+        if (consumeAutoFallbackCandidate()) fallbackPolicy.emptyDetail();
+        else showAutoFallbackExhausted();
     }
 
     private void detailLoaded(Vod item) {
-        VodPlayRequest activeRequest = state.getActiveRequest();
+        state.setDetailRestored(false);   // β11 R1c：本次恢复完成前，线路行回调不得改状态
+        VodPlayRequest selectionRequest = state.getActiveRequest();
+        if (selectionRequest == null && state.hasEpisode() && state.getHistory() != null
+                && state.getHistory().getSiteKey().equals(host.getVodKey())) {
+            selectionRequest = VodPlayRequest.create(host.getVodKey(), state.getFlag(), state.getEpisode());
+        }
         History history = applyDetail(item);
-        if (state.hasFlags()) restoreDetail(activeRequest, history);
-        else fallbackPolicy.emptyFlag();
+        VodPlayRequest explicitRequest = state.consumeExplicitRequest();
+        if (state.hasFlags()) restoreDetail(selectionRequest, history, explicitRequest);
+        else if (consumeAutoFallbackCandidate()) fallbackPolicy.emptyFlag();
+        else showAutoFallbackExhausted();
+        state.setDetailRestored(true);
     }
 
     private History applyDetail(Vod item) {
@@ -431,6 +568,11 @@ public class VodPlaybackController {
         item.checkName(host.getVodName());
         List<Flag> flags = item.getFlags();
         state.setFlags(flags);
+        if (!state.isExplicitRequestCaptured()) state.captureExplicitRequestOnce(host.getExplicitEpisodeRequest());
+        for (Flag flag : flags) {
+            EpisodeOrder.OrderResult order = EpisodeOrder.sort(flag.getEpisodes(), false);
+            DetailLog.episodeOrder(order.orderMode(), false, order.positions());
+        }
         History history = historyPolicy.findOrCreate(host.getHistoryKey(), host.getVodMark(), item);
         state.setHistory(history);
         lastHistory = history;
@@ -441,18 +583,69 @@ public class VodPlaybackController {
         return history;
     }
 
-    private void restoreDetail(VodPlayRequest activeRequest, History history) {
-        restoreDetailSelection(activeRequest, history);
+    private void restoreDetail(VodPlayRequest activeRequest, History history, VodPlayRequest explicitRequest) {
+        restoreDetailSelection(activeRequest, history, explicitRequest);
         restoreEpisodeOrder(history);
         resumePlaybackIfNeeded();
     }
 
-    private void restoreDetailSelection(VodPlayRequest activeRequest, History history) {
-        if (restorePlaybackSelection(activeRequest)) {
+    private void restoreDetailSelection(VodPlayRequest activeRequest, History history, VodPlayRequest explicitRequest) {
+        if (explicitRequest != null) {
+            restoreExplicitSelection(explicitRequest);
+        } else if (restorePlaybackSelection(activeRequest)) {
             publishPlaybackMetadata(state.getEpisode());
         } else {
-            selectFlag(history.getFlag(), true);
+            restoreHistorySelection(history);
         }
+    }
+
+    private void restoreExplicitSelection(VodPlayRequest request) {
+        Flag flag = findFlag(request.getFlag());
+        EpisodeOrder.MatchResult match = request.resolve(flag);
+        if (flag == null || !match.found()) {
+            DetailLog.episodeResolution("explicit_restore", Episode.create(request.getEpisodeName(), request.getId()), null,
+                    match, request.getId(), "", -1, request.getEpisodeNumber());
+            host.showEpisodeResolutionError();
+            return;
+        }
+        selectRestoredEpisode(flag, match.episode());
+        DetailLog.episodeResolution("explicit_restore", Episode.create(request.getEpisodeName(), request.getId()), match.episode(),
+                match, request.getId(), match.episode().getUrl(), -1, match.episode().getNumber());
+        requestSelectedEpisode();
+    }
+
+    private void restoreHistorySelection(History history) {
+        EpisodeOrder.FlagMatch resolved = EpisodeOrder.resolveHistory(state.getFlags(), history.getVodFlag(),
+                history.getEpisodeUrl(), history.getVodRemarks(), history.getEpisode().getNumber());
+        Flag flag = resolved.found() ? state.getFlags().get(resolved.flagIndex()) : null;
+        EpisodeOrder.MatchResult match = resolved.match();
+        if (!resolved.found()) {
+            flag = state.getFlags().get(0);
+            match = EpisodeOrder.defaultForNewHistory(flag.getEpisodes(), history.getVodFlag(),
+                    history.getEpisodeUrl(), history.getVodRemarks());
+        }
+        if (flag == null || !match.found()) {
+            EpisodeOrder.MatchResult failure = match.found() ? match : EpisodeOrder.MatchResult.miss("history_unresolved");
+            DetailLog.episodeResolution("history_restore", history.getEpisode(), null, failure, history.getEpisodeUrl(), "",
+                    history.getEpisode().getNumber(), -1);
+            host.showEpisodeResolutionError();
+            return;
+        }
+        selectRestoredEpisode(flag, match.episode());
+        DetailLog.episodeResolution("history_restore", history.getEpisode(), match.episode(), match, history.getEpisodeUrl(),
+                match.episode().getUrl(), history.getEpisode().getNumber(), match.episode().getNumber());
+        requestSelectedEpisode();
+    }
+
+    private void selectRestoredEpisode(Flag flag, Episode episode) {
+        for (Flag item : state.getFlags()) item.setSelected(flag);
+        for (Flag item : state.getFlags()) item.toggle(item == flag, episode);
+        historyPolicy.updateEpisode(state.getHistory(), flag, episode);
+        host.renderFlagSelection(flag);
+        host.renderEpisodes(flag.getEpisodes());
+        host.renderEpisodeSelection(episode);
+        host.renderQualityVisible(state.getQuality().getUrl().isMulti());
+        announceEpisodeReady(flag, episode);
     }
 
     private void restoreEpisodeOrder(History history) {
@@ -474,6 +667,7 @@ public class VodPlaybackController {
         host.renderEpisodes(flag.getEpisodes());
         host.renderEpisodeSelection(episode);
         host.renderQualityVisible(state.getQuality().getUrl().isMulti());
+        announceEpisodeReady(flag, episode);   // β11 R2：重放当前请求恢复成功也要弹提示
         return true;
     }
 
@@ -554,15 +748,6 @@ public class VodPlaybackController {
         return metadata;
     }
 
-    private void seamless(Flag flag) {
-        History history = state.getHistory();
-        Episode episode = history == null ? null : flag.find(history.getVodRemarks(), host.getVodMark().isEmpty());
-        host.renderQualityVisible(episode != null && episode.isSelected() && state.getQuality().getUrl().isMulti());
-        if (episode == null || episode.isSelected()) return;
-        history.setVodRemarks(episode.getName());
-        selectEpisode(episode);
-    }
-
     private void mergeFlag(Flag activated, Flag item) {
         Flag target = findFlag(item);
         if (target == null) {
@@ -574,13 +759,16 @@ public class VodPlaybackController {
     }
 
     private Flag resolveFlag(Flag item) {
-        Flag flag = findFlag(item);
-        if (flag != null) return flag;
-        return state.getFlags().get(0);
+        return findFlag(item);
     }
 
     private Flag findFlag(Flag item) {
         if (item != null) for (Flag flag : state.getFlags()) if (flag.equals(item)) return flag;
+        return null;
+    }
+
+    private Flag findFlag(String flagId) {
+        if (flagId != null) for (Flag flag : state.getFlags()) if (flag.getFlag().equals(flagId)) return flag;
         return null;
     }
 

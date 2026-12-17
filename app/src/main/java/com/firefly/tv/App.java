@@ -84,7 +84,6 @@ public class App extends Application implements Application.ActivityLifecycleCal
         applyThemeMode();
         Notify.createChannel();
         registerActivityLifecycleCallbacks(this);
-        com.firefly.tv.utils.Task.execute(com.firefly.tv.utils.Report::ping);
         // β61 / TV-04：坏域名表冷启动预热（同一条例外保护的后台路）。渲染路径只读内存，靠这次读盘恢复上次的判定。
         com.firefly.tv.utils.Task.execute(com.firefly.tv.utils.ImgUtil::warmBadHosts);
     }
@@ -119,11 +118,13 @@ public class App extends Application implements Application.ActivityLifecycleCal
     public void onActivityResumed(@NonNull Activity activity) {
         resumedCount.incrementAndGet();
         if (activity != activity()) this.activity = activity;
+        com.firefly.tv.utils.Report.onForeground();
     }
 
     @Override
     public void onActivityPaused(@NonNull Activity activity) {
         resumedCount.decrementAndGet();
+        if (resumedCount.get() == 0) com.firefly.tv.utils.Report.onBackground();
         if (activity == activity()) this.activity = null;
     }
 

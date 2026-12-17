@@ -63,7 +63,7 @@ public class Setting {
         Prefers.put("hot", hot);
     }
 
-    // 心跳上报标识：uuid 首启随机生成终身跟随；lastPing 用于 24 小时频控
+    // 心跳上报：uuid 首启随机生成终身跟随；成功日期与尝试次数按设备本地自然日门控。
     public static String getUuid() {
         return Prefers.getString("report_uuid");
     }
@@ -78,6 +78,46 @@ public class Setting {
 
     public static void putLastPing(long time) {
         Prefers.put("report_last_ping", time);
+    }
+
+    public static String getLastSuccessDate() {
+        return Prefers.getString("report_last_success_date");
+    }
+
+    public static void putLastSuccessDate(String date) {
+        Prefers.put("report_last_success_date", date);
+    }
+
+    public static String getAttemptDate() {
+        return Prefers.getString("report_attempt_date");
+    }
+
+    public static void putAttemptDate(String date) {
+        Prefers.put("report_attempt_date", date);
+    }
+
+    public static int getAttemptCount() {
+        return Prefers.getInt("report_attempt_count", 0);
+    }
+
+    public static void putAttemptCount(int count) {
+        Prefers.put("report_attempt_count", count);
+    }
+
+    public static void putReportAttempt(String date, int count) {
+        Prefers.getPrefers().edit()
+                .putString("report_attempt_date", date)
+                .putInt("report_attempt_count", count)
+                .commit();
+    }
+
+    public static void putReportSuccess(long time, String date) {
+        Prefers.getPrefers().edit()
+                .putLong("report_last_ping", time)
+                .putString("report_last_success_date", date)
+                .putString("report_attempt_date", date)
+                .putInt("report_attempt_count", 0)
+                .commit();
     }
 
     // 外观模式：0 跟随系统 / 1 浅色 / 2 深色

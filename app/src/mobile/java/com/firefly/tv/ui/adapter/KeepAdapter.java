@@ -68,12 +68,15 @@ public class KeepAdapter extends BaseDiffAdapter<Keep, KeepAdapter.ViewHolder> {
         holder.binding.name.setText(item.getVodName());
         // β83 第6条（Q3 甲）：收藏行左上角标，与上面历史行、leanback 收藏档同一写法；源名不再进卡面。
         // β35 模块 A：左上优先显新列 vodShowRemarks 的**原文**（源给"更新至20"显状态、给"评分: 8.8"显评分，与网格卡同文本口径）；
-        // 老记录该列为空 ⇒ 回落旧列 vodRemarks 解析集号「第N集」；再解析不出 ⇒ GONE，绝不出现空角标。
+        // 老记录该列为空 ⇒ 回落旧列取值。
         String show = item.getVodShowRemarks();
-        Integer episode = EpisodeNameUtil.episodeNumber(item.getVodRemarks());
-        String label = show == null || show.isEmpty() ? (episode == null ? "" : "第" + episode + "集") : show;
+        // β8 R1＋R2＋R3（乙案）：vodShowRemarks 非空→显原文（不清洗不截断，与 β35 现状逐字一致）；
+        // 该列空→回落详情页选集格同款 episodeLabel（角标与详情页同字样，无集号也上屏）；再为空才 GONE，不出现空角标。
+        String label = show == null || show.isEmpty() ? EpisodeNameUtil.episodeLabel(item.getVodRemarks()) : show;
         holder.binding.year.setText(label);
-        holder.binding.year.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
+        // β8 裁2：显隐判据走 `trim().isEmpty()`（任一档取到的文本若是纯空白就不留空胶囊），setText 仍是未 trim 原值⇒与详情页逐字一致。
+        // 不用 String.isBlank()：那是 API 30＋，本包 minSdk 24，与 leanback 四处同一判据（R4）。
+        holder.binding.year.setVisibility(label.trim().isEmpty() ? View.GONE : View.VISIBLE);
         holder.binding.site.setVisibility(View.GONE);
         holder.binding.remark.setVisibility(View.GONE);
         holder.binding.progress.setVisibility(View.GONE);

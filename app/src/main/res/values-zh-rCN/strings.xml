@@ -61,6 +61,7 @@
     <string name="play_switch_flag">正在切换线路至「<xliff:g name="name">%s</xliff:g>」</string>
     <string name="play_switch_site">正在切换站源至「<xliff:g name="name">%s</xliff:g>」</string>
     <string name="play_switch_parse">正在切换解析至「<xliff:g name="name">%s</xliff:g>」</string>
+    <string name="play_auto_fallback_exhausted">自动候选已用完，已停止继续硬播</string>
 
     <!-- Playback Setting -->
     <string name="setting_tab_offset">偏移</string>
@@ -290,6 +291,15 @@
     <!-- Player -->
     <string name="player">播放核心</string>
     <string name="player_engine">播放引擎</string>
+    <string name="player_perf_lightweight">轻量播放模式</string>
+    <string name="player_perf_adaptive_downgrade">自动降码</string>
+    <string name="player_perf_force_highest">强制最高画质</string>
+    <string name="player_perf_decode_retry">解码失败自动重试</string>
+    <string name="player_perf_auto_switch_engine">解码失败自动换引擎（BETA）</string>
+    <string name="player_perf_frame_rate_matching">帧率匹配</string>
+    <string name="player_perf_audio_decoder_fallback">音频解码回退</string>
+    <string name="player_perf_decoder_prewarm">解码器预热</string>
+    <string name="player_perf_lightweight_takeover">由轻量模式接管</string>
     <string name="player_debug">调试</string>
     <string name="player_render">渲染方式</string>
     <string name="player_scale">缩放比例</string>
@@ -364,6 +374,11 @@
     <string name="error_video_effect_dolby_vision_passthrough">杜比视界直通不支持画质设置</string>
     <string name="error_play_tvbus">错误代码：<xliff:g name="name">%s</xliff:g></string>
     <string name="error_detail">暂无播放数据</string>
+    <string name="error_episode_unavailable">请求的选集已失效，请返回详情页重试</string>
+    <string name="error_episode_missing_in_line">该线路没有第 %1$d 集，请手动选择</string>
+    <string name="error_episode_line_fallback">该线路无法继承当前选集，已改为播放第 1 集</string>
+    <string name="error_episode_unmatched_in_line">该线路未能匹配当前选集，请手动选择</string>
+    <string name="detail_select_episode_first">请先选择要播放的选集</string>
     <string name="error_empty">这里什么都没有 👀</string>
 
     <!-- Update -->

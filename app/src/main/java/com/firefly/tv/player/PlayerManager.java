@@ -1,6 +1,7 @@
 package com.firefly.tv.player;
 
 import android.net.Uri;
+import android.os.SystemClock;
 import android.text.TextUtils;
 
 import androidx.annotation.NonNull;
@@ -11,11 +12,13 @@ import androidx.media3.common.MediaChapter;
 import androidx.media3.common.MediaEdition;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
+import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.danmaku.DanmakuConfig;
 
 import com.firefly.tv.App;
@@ -26,16 +29,19 @@ import com.firefly.tv.bean.Result;
 import com.firefly.tv.bean.Sub;
 import com.firefly.tv.bean.Track;
 import com.firefly.tv.impl.ParseCallback;
+import com.firefly.tv.player.codec.CodecCapabilityCache;
+import com.firefly.tv.player.config.EffectiveConfig;
+import com.firefly.tv.player.diag.PlaybackMetrics;
 import com.firefly.tv.player.effect.PlayerEffectManager;
 import com.firefly.tv.player.effect.audio.AudioEffectBands;
 import com.firefly.tv.player.engine.PlayerEngine;
 import com.firefly.tv.player.engine.PlayerEngineFactory;
+import com.firefly.tv.player.exo.CacheMaintenance;
 import com.firefly.tv.player.media.PlaySpec;
 import com.firefly.tv.player.parse.ParseJob;
 import com.firefly.tv.player.track.TrackUtil;
 import com.firefly.tv.setting.DanmakuSetting;
 import com.firefly.tv.setting.PlayerSetting;
-import com.firefly.tv.setting.PreloadSetting;
 import com.firefly.tv.setting.SpeedSetting;
 import com.firefly.tv.utils.Notify;
 import com.firefly.tv.utils.ResUtil;
@@ -51,6 +57,7 @@ public class PlayerManager implements ParseCallback {
     private final PlayerEffectManager effects;
     private final Runnable runnable;
     private final Callback callback;
+    private EffectiveConfig config;
     private PendingPreload pendingPreload;
     private PlayerEngine engine;
     private VideoSize videoSize;
@@ -64,38 +71,76 @@ public class PlayerManager implements ParseCallback {
     private boolean initTrack;
     private int retry;
     private int decode;
+    private boolean forceSoftware;
+    private long diagnosticAttemptToken = -1;
+    private Player.Listener diagnosticListener;
+    private PlayerEngine.Type sessionEngineOverride;
+    private boolean softwareFallbackUsed;
+    private boolean engineSwitchUsed;
 
     public PlayerManager(Callback callback) {
         this.callback = callback;
+        this.config = EffectiveConfig.fromCurrentSettings();
         this.decode = PlayerEngine.HARD;
         this.runnable = this::onPlayTimeout;
         this.pendingStartPositionMs = C.TIME_UNSET;
-        this.engine = PlayerEngineFactory.create(decode, listener);
+        this.engine = PlayerEngineFactory.create(decode, listener, config);
         this.effects = new PlayerEffectManager(() -> engine);
         this.danmakuConfig = DanmakuSetting.getConfig();
         this.danmakuEnabled = DanmakuSetting.isShow();
         this.player = engine.getPlayer();
+        bindDiagnosticListener(-1);
     }
 
     public void release() {
         App.removeCallbacks(runnable);
-        if (player != null) player.removeListener(listener);
+        if (player != null) {
+            player.removeListener(listener);
+            if (diagnosticListener != null) player.removeListener(diagnosticListener);
+        }
         if (engine != null) engine.release();
         engine = null;
         player = null;
+        diagnosticAttemptToken = -1;
     }
 
     public Player getPlayer() {
         return player;
     }
 
+    public EffectiveConfig getEffectiveConfig() {
+        return config;
+    }
+
     private void setPlayer(Player player) {
         this.player = player;
+        bindDiagnosticListener(diagnosticAttemptToken);
         callback.onPlayerRebuild(player);
+    }
+
+    private void bindDiagnosticListener(long attemptToken) {
+        if (player == null) return;
+        if (diagnosticListener != null) player.removeListener(diagnosticListener);
+        diagnosticListener = new AttemptDiagnosticListener(attemptToken);
+        player.addListener(diagnosticListener);
     }
 
     public Tracks getCurrentTracks() {
         return player.getCurrentTracks();
+    }
+
+    @Nullable
+    public Format getSelectedVideoFormat() {
+        if (player == null) return null;
+        Format format = player instanceof ExoPlayer ? ((ExoPlayer) player).getVideoFormat() : null;
+        if (format != null) return format;
+        for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (group.isTrackSelected(i)) return group.getTrackFormat(i);
+            }
+        }
+        return null;
     }
 
     public int getAudioChannelCount() {
@@ -179,7 +224,7 @@ public class PlayerManager implements ParseCallback {
     }
 
     public boolean canPreloadNext() {
-        return PreloadSetting.isEnabled() && PreloadSetting.isNextEpisodeEnabled() && engine != null && engine.getType() == PlayerEngine.Type.EXO;
+        return config.nextEpisodePreloadEnabled && CacheMaintenance.isReady() && engine != null && engine.getType() == PlayerEngine.Type.EXO;
     }
 
     public boolean isPortrait() {
@@ -239,7 +284,14 @@ public class PlayerManager implements ParseCallback {
     }
 
     public String getDecodeText() {
-        return ResUtil.getStringArray(R.array.select_decode)[decode];
+        return ResUtil.getStringArray(R.array.select_decode)[effectiveDecode()];
+    }
+
+    private int effectiveDecode() {
+        if (forceSoftware) return PlayerEngine.SOFT;
+        if (decode != PlayerEngine.SOFT) return PlayerEngine.HARD;
+        if (engine != null && engine.getType() == PlayerEngine.Type.MPV) return PlayerEngine.SOFT;
+        return config.preferSoftwareAudio || config.preferSoftwareVideo ? PlayerEngine.SOFT : PlayerEngine.HARD;
     }
 
     public boolean canSetAudioSetting() {
@@ -272,10 +324,20 @@ public class PlayerManager implements ParseCallback {
 
     public void setEngine(int targetEngine) {
         PlayerSetting.putEngine(targetEngine);
-        if (isEmpty() || PlayerEngineFactory.matches(engine, spec)) return;
+        EffectiveConfig next = EffectiveConfig.fromCurrentSettings();
+        boolean unchanged = next.equals(config) && PlayerEngineFactory.matches(engine, spec, next, null);
+        sessionEngineOverride = null;
+        engineSwitchUsed = false;
+        softwareFallbackUsed = false;
+        retry = 0;
+        if (unchanged) return;
         PlaybackSnapshot snapshot = PlaybackSnapshot.capture(player);
-        startCurrent(snapshot.positionMs());
-        snapshot.restore(player);
+        config = next;
+        rebuildEngine();
+        if (!isEmpty()) {
+            startCurrent(snapshot.positionMs());
+            snapshot.restore(player);
+        }
     }
 
     public String getPositionTime(long delta) {
@@ -459,12 +521,38 @@ public class PlayerManager implements ParseCallback {
         retry = 0;
     }
 
+    private void refreshEffectiveConfig() {
+        EffectiveConfig next = EffectiveConfig.fromCurrentSettings();
+        if (config.equals(next)) return;
+        config = next;
+        rebuildEngine();
+    }
+
+    private void rebuildEngine() {
+        PlayerEngine old = engine;
+        player.removeListener(listener);
+        if (diagnosticListener != null) player.removeListener(diagnosticListener);
+        engine = PlayerEngineFactory.create(decode, listener, config);
+        setPlayer(engine.getPlayer());
+        pendingPreload = null;
+        old.release();
+    }
+
+    private void resetSessionFallbackState() {
+        retry = 0;
+        softwareFallbackUsed = false;
+        forceSoftware = false;
+        engineSwitchUsed = false;
+        sessionEngineOverride = null;
+        CodecCapabilityCache.get().clear();
+    }
+
     public void clear() {
         spec = null;
     }
 
     public boolean preload(PlaySpec spec, long startPositionMs) {
-        if (!canPreloadNext() || spec == null || !PlayerEngineFactory.matches(engine, spec)) return false;
+        if (!canPreloadNext() || spec == null || !PlayerEngineFactory.matches(engine, spec, config, sessionEngineOverride)) return false;
         pendingPreload = new PendingPreload(spec.checkUa(), Math.max(0, startPositionMs));
         startPreloadIfReady();
         return true;
@@ -484,25 +572,102 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void handleDecodeError(PlaybackException e) {
-        if (++retry > 1) callback.onError(engine.getErrorMessage(e));
-        else retryDecode(isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD);
+        if (!config.decodeRetry) {
+            callback.onError(engine.getErrorMessage(e));
+            return;
+        }
+        if (engineSwitchUsed && engine.getType() == PlayerEngine.Type.MPV) {
+            callback.onError(engine.getErrorMessage(e));
+            return;
+        }
+        if (maybeSoftwareFallback(e)) return;
+        if (++retry > 1) {
+            if (canSwitchToMpv(e)) switchToMpv();
+            else callback.onError(engine.getErrorMessage(e));
+        } else retryDecode(isHard() ? PlayerEngine.SOFT : PlayerEngine.HARD, false);
     }
 
-    private void retryDecode(int decode) {
-        setDecode(decode);
+    private void retryDecode(int decode, boolean forceSoftware) {
+        setDecode(decode, forceSoftware);
         PlaybackSnapshot snapshot = PlaybackSnapshot.capture(player);
         startCurrent(snapshot.positionMs());
         snapshot.restore(player);
     }
 
     private void setDecode(int decode) {
+        setDecode(decode, false);
+    }
+
+    private void setDecode(int decode, boolean forceSoftware) {
         this.decode = decode;
-        engine.setDecode(decode);
+        this.forceSoftware = forceSoftware;
+        engine.setDecode(decode, forceSoftware);
+        updateDecodeDiagnostics();
         callback.onDecodeChanged();
     }
 
+    private void updateDecodeDiagnostics() {
+        int effective = effectiveDecode();
+        PlaybackMetrics.get().onDecodeMode(diagnosticAttemptToken, effective == PlayerEngine.SOFT ? "SOFT" : "HARD", forceSoftware);
+    }
+
+    private boolean maybeSoftwareFallback(PlaybackException e) {
+        if (softwareFallbackUsed || engine == null || player == null) return false;
+        Format video = getSelectedVideoFormat();
+        if (video == null && (e.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED || e.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED)) {
+            for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+                if (group.getType() == C.TRACK_TYPE_VIDEO && group.length > 0) {
+                    video = group.getTrackFormat(0);
+                    break;
+                }
+            }
+        }
+        if (video == null || video.sampleMimeType == null || MimeTypes.VIDEO_DOLBY_VISION.equals(video.sampleMimeType)) return false;
+        CodecCapabilityCache.Support support = CodecCapabilityCache.get().get(video.sampleMimeType, video.drmInitData != null, config.tunneling, config.dolbyVisionOutputPolicy);
+        if (support != CodecCapabilityCache.Support.SOFTWARE_ONLY) return false;
+        softwareFallbackUsed = true;
+        retryDecode(PlayerEngine.SOFT, true);
+        return true;
+    }
+
+    private boolean canSwitchToMpv(PlaybackException e) {
+        if (!canSwitchToMpvForAction()) return false;
+        return switch (e.errorCode) {
+            case PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED, PlaybackException.ERROR_CODE_DECODING_FAILED,
+                    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED, PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+                    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED, PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED -> true;
+            default -> false;
+        };
+    }
+
+    private void switchToMpv() {
+        if (!canSwitchToMpvForAction()) return;
+        PlaybackSnapshot snapshot = PlaybackSnapshot.capture(player);
+        App.removeCallbacks(runnable);
+        PlayerEngine old = engine;
+        player.removeListener(listener);
+        if (diagnosticListener != null) player.removeListener(diagnosticListener);
+        sessionEngineOverride = PlayerEngine.Type.MPV;
+        engineSwitchUsed = true;
+        engine = PlayerEngineFactory.create(decode, PlayerEngine.Type.MPV, listener, config);
+        setPlayer(engine.getPlayer());
+        pendingPreload = null;
+        old.clearPreload();
+        old.release();
+        retry = 0;
+        initTrack = false;
+        setMediaItem(Constant.TIMEOUT_PLAY, snapshot.positionMs());
+        snapshot.restore(player);
+        notifyDanmakuSourceChanged();
+        callback.onDecodeChanged();
+    }
+
+    private boolean canSwitchToMpvForAction() {
+        return config.autoSwitchEngine && PlayerEngineFactory.isMpvReady() && !engineSwitchUsed && engine != null && engine.getType() == PlayerEngine.Type.EXO && spec != null && spec.getDrm() == null && !"smb".equals(com.firefly.tv.utils.UrlUtil.scheme(spec.getUrl()));
+    }
+
     private boolean isHard() {
-        return decode == PlayerEngine.HARD;
+        return effectiveDecode() == PlayerEngine.HARD;
     }
 
     private void onPlayTimeout() {
@@ -511,10 +676,11 @@ public class PlayerManager implements ParseCallback {
     }
 
     private void ensureEngine(PlaySpec spec) {
-        if (PlayerEngineFactory.matches(engine, spec)) return;
+        if (PlayerEngineFactory.matches(engine, spec, config, sessionEngineOverride)) return;
         PlayerEngine old = engine;
         player.removeListener(listener);
-        engine = PlayerEngineFactory.create(decode, spec, listener);
+        if (diagnosticListener != null) player.removeListener(diagnosticListener);
+        engine = PlayerEngineFactory.create(decode, spec, listener, config, sessionEngineOverride);
         setPlayer(engine.getPlayer());
         old.release();
     }
@@ -531,6 +697,11 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void start(PlaySpec spec, long timeout, long startPositionMs) {
+        refreshEffectiveConfig();
+        PlaybackMetrics.get().newSession();
+        resetSessionFallbackState();
+        diagnosticAttemptToken = -1;
+        bindDiagnosticListener(-1);
         this.spec = spec;
         setMediaItem(timeout, startPositionMs);
     }
@@ -540,6 +711,11 @@ public class PlayerManager implements ParseCallback {
     }
 
     public void parse(String key, Result result, boolean useParse, MediaMetadata metadata, long startPositionMs) {
+        refreshEffectiveConfig();
+        PlaybackMetrics.get().newSession();
+        resetSessionFallbackState();
+        diagnosticAttemptToken = -1;
+        bindDiagnosticListener(-1);
         stopParse();
         pendingStartPositionMs = startPositionMs;
         spec = PlaySpec.fromParse(result, key, metadata);
@@ -557,6 +733,10 @@ public class PlayerManager implements ParseCallback {
         ensureEngine(spec.checkUa());
         pendingPreload = null;
         initTrack = false;
+        diagnosticAttemptToken = PlaybackMetrics.get().newAttempt(engine.getType().name());
+        engine.setDiagnosticAttemptToken(diagnosticAttemptToken);
+        updateDecodeDiagnostics();
+        bindDiagnosticListener(diagnosticAttemptToken);
         engine.start(spec, startPositionMs);
         notifyDanmakuSourceChanged();
         App.post(runnable, timeout);
@@ -661,11 +841,36 @@ public class PlayerManager implements ParseCallback {
         }
     }
 
+    private final class AttemptDiagnosticListener implements Player.Listener {
+
+        private final long attemptToken;
+
+        AttemptDiagnosticListener(long attemptToken) {
+            this.attemptToken = attemptToken;
+        }
+
+        @Override
+        public void onPlaybackStateChanged(int state) {
+            PlaybackMetrics.get().onPlaybackStateChanged(attemptToken, state);
+        }
+
+        @Override
+        public void onRenderedFirstFrame() {
+            PlaybackMetrics.get().onRenderedFirstFrame(attemptToken, SystemClock.elapsedRealtime());
+        }
+
+        @Override
+        public void onPlayerError(@NonNull PlaybackException e) {
+            PlaybackMetrics.get().onError(attemptToken, String.valueOf(e.errorCode));
+        }
+    }
+
     private final Player.Listener listener = new Player.Listener() {
 
         @Override
         public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_READY || state == Player.STATE_ENDED) App.removeCallbacks(runnable);
+            if (state == Player.STATE_ENDED) CacheMaintenance.converge();
             if (state == Player.STATE_READY) startPreloadIfReady();
         }
 
@@ -696,9 +901,18 @@ public class PlayerManager implements ParseCallback {
         public void onPlayerError(@NonNull PlaybackException e) {
             if (spec == null) return;
             PlayerEngine.ErrorAction action = engine.handleError(e);
+            long nextAttemptToken = engine.getDiagnosticAttemptToken();
+            if (nextAttemptToken != diagnosticAttemptToken) {
+                diagnosticAttemptToken = nextAttemptToken;
+                bindDiagnosticListener(nextAttemptToken);
+            }
             if (action != PlayerEngine.ErrorAction.RECOVERED) App.removeCallbacks(runnable);
             switch (action) {
                 case DECODE -> handleDecodeError(e);
+                case SWITCH_ENGINE -> {
+                    if (canSwitchToMpvForAction()) switchToMpv();
+                    else callback.onError(engine.getErrorMessage(e));
+                }
                 case RECOVERED -> notifyDanmakuSourceChanged();
                 case FATAL -> callback.onError(engine.getErrorMessage(e));
             }

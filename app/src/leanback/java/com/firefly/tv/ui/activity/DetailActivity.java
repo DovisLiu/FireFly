@@ -21,6 +21,7 @@ import android.widget.ImageView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
@@ -45,6 +46,7 @@ import com.firefly.tv.api.config.VodConfig;
 import com.firefly.tv.bean.DetailBg;
 import com.firefly.tv.bean.DetailLog;
 import com.firefly.tv.bean.Episode;
+import com.firefly.tv.bean.EpisodeOrder;
 import com.firefly.tv.bean.FavLog;
 import com.firefly.tv.bean.Flag;
 import com.firefly.tv.bean.History;
@@ -59,9 +61,11 @@ import com.firefly.tv.databinding.AdapterSourceBinding;
 import com.firefly.tv.databinding.DialogDetailDescBinding;
 import com.firefly.tv.event.RefreshEvent;
 import com.firefly.tv.model.SiteViewModel;
+import com.firefly.tv.player.config.EffectiveConfig;
 import com.firefly.tv.player.exo.ExoMediaSourceFactory;
 import com.firefly.tv.player.media.MediaItemFactory;
 import com.firefly.tv.player.media.PlaySpec;
+import com.firefly.tv.playback.vod.VodHistoryPolicy;
 import com.firefly.tv.setting.Setting;   // β19 / T-313：点播预览开关
 import com.firefly.tv.api.SiteApi;
 import com.firefly.tv.ui.base.BaseActivity;
@@ -75,6 +79,7 @@ import com.firefly.tv.utils.Task;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -92,10 +97,9 @@ import java.util.concurrent.Executors;
 public class DetailActivity extends BaseActivity {
 
     // T-301⑤（A 派单：源层下线）：确认态与换源态两枚状态常量随换源态一并删除，页面只余确认态。
-    // SWITCH_DEBOUNCE 保留——线路行「聚焦去抖切线路」仍在用（源行那条 500ms 去抖已整段下线）。
-    private static final long SWITCH_DEBOUNCE = 300;
     // β17 / T-301②：线路行选中态的局部刷新 payload（配合「关 change 动画」才保得住焦点，见 FlagAdapter#setSelected）
     private static final String PAYLOAD_SELECTION = "flag-selection";
+    private static final String PAYLOAD_EPISODE_SELECTION = "episode-selection";
 
     // T-184（Round 39）建，β8 / 海报改：文字区判据与遮罩参数**必须与 res/drawable/shape_detail_scrim.xml 逐值对齐**
     // （证据行 dim 是用这组数算出来的，改 drawable 不改常量 = 日志失真）。
@@ -128,12 +132,14 @@ public class DetailActivity extends BaseActivity {
     // T-301⑤：顶部可切换源行的适配器随源层下线删除
     // T-301⑤：底部只读源行的适配器随源层下线删除
     private FlagAdapter mFlagAdapter;
+    private final FlagBrowseState mFlagBrowse = new FlagBrowseState();
     // β19 / T-311：页内换源列表（数据仍是 mSourceList，不新增网络请求）；两个状态位只服务"展开/收起"
     private SourceRowAdapter mSourceRowAdapter;
     private boolean mSourceRowOpen;
     // β20 / T-322：选集单行的焦点记忆位（-1=无记忆）。只由选集卡焦点监听写入（C3：只记录不抢焦），
     // 换线路/换源重绑数据时在 selectFlag/switchSource 链里复位为 -1（新数据旧位置无意义）。
     private int mEpisodeFocusPos = -1;
+    private int mFocusRequestSerial;
     // β20 / T-321：简介全文弹层的单实例闸（连点 OK 不叠第二层）。
     private boolean mDescDialogOpen;
     private EpisodeAdapter mEpisodeAdapter;
@@ -153,7 +159,6 @@ public class DetailActivity extends BaseActivity {
     private static final long EDGE_PROBE_LATE_MS = 1200;
     private Runnable mEdgeProbeLate;
     private boolean mEdgeProbeDone;
-    private Runnable mFlagPending;
     private Runnable mSourcePending;
     // 实时预览（spec §3.3 v1.9）：焦点驱动，源/线路行零请求
     private ExoPlayer mPreviewPlayer;
@@ -270,6 +275,11 @@ public class DetailActivity extends BaseActivity {
             Log.d("FireFlyDetail", "focusMove chain=none dir=" + dir + " reason=gone mode=confirm");
             return false;
         }
+        if (target == mBinding.flagRecycler) return focusCommittedFlag(chain, dir);
+        if (target == mBinding.episodeRecycler) {
+            int position = mEpisodeFocusPos >= 0 ? mEpisodeFocusPos : currentEpisodeIndex();
+            return focusAdapterPosition(mBinding.episodeRecycler, position, chain, dir);
+        }
         View landed = target.requestFocus() ? target.findFocus() : null;
         if (landed == null || landed == target) {
             View child = focusFirstDescendant(target);
@@ -301,6 +311,62 @@ public class DetailActivity extends BaseActivity {
      * T-195-a：在给定容器的**后代**里找第一个可聚焦且可见的节点，并就地让它拿到焦点（⑥/⑦ 源卡行、线路行的兜底）。
      * 只看后代、不看传入的容器本身——否则"行容器自己已 focusable 但没子卡拿到焦点"时会原地打转。
      */
+    private boolean focusCommittedFlag(String chain, String dir) {
+        int position = mFlagBrowse.getCommitted();
+        if (position < 0) {
+            Log.d("FireFlyDetail", "focusMove chain=" + chain + " dir=" + dir + " reason=noCommittedFlag");
+            return false;
+        }
+        DetailLog.flagState(position, position, "enter", true);
+        return focusAdapterPosition(mBinding.flagRecycler, position, chain, dir);
+    }
+
+    private static int sameLineEpisodeFocus(int selectedPosition, int rememberedPosition, int count) {
+        if (selectedPosition >= 0 && selectedPosition < count) return selectedPosition;
+        if (rememberedPosition >= 0 && rememberedPosition < count) return rememberedPosition;
+        return count > 0 ? 0 : -1;
+    }
+
+    private boolean focusCurrentEpisode() {
+        int position = currentEpisodeIndex();
+        if (position < 0 && mEpisodeFocusPos >= 0) position = mEpisodeFocusPos;
+        if (position < 0 || position >= mEpisodeAdapter.getItemCount()) return false;
+        mEpisodeFocusPos = position;
+        mBinding.episodeRecycler.scrollToPosition(position);
+        return focusAdapterPosition(mBinding.episodeRecycler, position, "episode", "ok");
+    }
+
+    private boolean focusAdapterPosition(RecyclerView row, int position, String chain, String dir) {
+        RecyclerView.Adapter<?> adapter = row.getAdapter();
+        if (adapter == null || position < 0 || position >= adapter.getItemCount()) return false;
+        RecyclerView.ViewHolder holder = row.findViewHolderForAdapterPosition(position);
+        if (holder != null && holder.itemView.requestFocus()) {
+            Log.d("FireFlyDetail", "focusMove chain=" + chain + " dir=" + dir + " pos=" + position + " mode=direct");
+            return true;
+        }
+        row.scrollToPosition(position);
+        int requestSerial = ++mFocusRequestSerial;
+        ViewTreeObserver observer = row.getViewTreeObserver();
+        if (!observer.isAlive()) return false;
+        observer.addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                if (row.getViewTreeObserver().isAlive()) row.getViewTreeObserver().removeOnPreDrawListener(this);
+                if (requestSerial != mFocusRequestSerial) {
+                    Log.d("FireFlyDetail", "focusMove chain=" + chain + " dir=" + dir + " pos=" + position
+                            + " mode=nextFrame result=stale");
+                    return true;
+                }
+                RecyclerView.ViewHolder target = row.findViewHolderForAdapterPosition(position);
+                boolean ok = target != null && target.itemView.requestFocus();
+                Log.d("FireFlyDetail", "focusMove chain=" + chain + " dir=" + dir + " pos=" + position
+                        + " mode=nextFrame ok=" + ok + " to=" + nameOf(ok ? target.itemView : null));
+                return true;
+            }
+        });
+        return true;
+    }
+
     private View focusFirstDescendant(View root) {
         if (!(root instanceof android.view.ViewGroup)) return null;
         android.view.ViewGroup group = (android.view.ViewGroup) root;
@@ -379,7 +445,10 @@ public class DetailActivity extends BaseActivity {
      */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN) mKeySeen = true;
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            mKeySeen = true;
+            mFocusRequestSerial++;
+        }
         if (routeUpDown(event)) return true;
         // β20 / T-322：选集单行后左右到缘**吃键不跳区**（与上下到缘吃键同族语义）；决定者仍是本 dispatch（R7）。
         if (routeLeftRight(event)) return true;
@@ -1003,54 +1072,52 @@ public class DetailActivity extends BaseActivity {
         // 层级导航：线路行 ≥2 条才显示（v1.8-35）；β20 起标题与行同在一个 flagRow 里，显隐整行控（间距不留空洞）。
         boolean multiFlag = vod.getFlags().size() >= 2;
         mBinding.flagRow.setVisibility(multiFlag ? View.VISIBLE : View.GONE);
-        // 历史进度：当前集高亮（规格 §3.3 确认态）
+        Task.awaitSerial();
         History history = History.find(historyKey());
-        String mark = history == null ? "" : history.getVodRemarks();
-        // T-301④（A 派单）：换源后**尽力保持当前集**——切源前记下的集名优先于「新源自己的历史进度」；
-        // 同名集可能挂在别的线路上，所以跨线路找一次并把 flagIndex 指过去；找不到才回落原口径（历史进度→首集）。
-        // 取用一次即清，避免污染下一次非换源触发的 bind()。
         String keep = mKeepEpisodeName;
         mKeepEpisodeName = null;
         if (!vod.getFlags().isEmpty()) {
             int flagIndex = 0;
-            if (history != null && !history.getVodFlag().isEmpty()) {
-                for (int i = 0; i < vod.getFlags().size(); i++) {
-                    if (vod.getFlags().get(i).getShow().equals(history.getVodFlag())) {
-                        flagIndex = i;
-                        break;
-                    }
-                }
-            }
-            String hitName = keep == null || keep.isEmpty() ? mark : keep;
-            boolean hit = false;
-            if (!hitName.isEmpty()) {
-                for (int i = 0; i < vod.getFlags().size() && !hit; i++) {
+            EpisodeOrder.MatchResult selected = EpisodeOrder.MatchResult.miss("no_history");
+            if (keep != null && !keep.isEmpty()) {
+                for (int i = 0; i < vod.getFlags().size() && !selected.found(); i++) {
                     for (Episode episode : vod.getFlags().get(i).getEpisodes()) {
-                        if (hitName.equals(episode.getName())) {
+                        if (keep.equals(episode.getName())) {
                             flagIndex = i;
-                            hit = true;
+                            selected = EpisodeOrder.MatchResult.hit(episode, "name", false, "");
                             break;
                         }
                     }
                 }
             }
-            Log.d(DetailLog.TAG, "keepEpisode=" + (hit ? "hit" : "miss") + " name=" + (hitName.isEmpty() ? "none" : hitName)
-                    + " from=" + (keep == null || keep.isEmpty() ? "history" : "switch")
-                    + " flag=" + vod.getFlags().get(flagIndex).getShow() + " site=" + currentSourceName());
+            if (!selected.found() && history != null) {
+                EpisodeOrder.FlagMatch resolved = EpisodeOrder.resolveHistory(vod.getFlags(), history.getVodFlag(),
+                        history.getEpisodeUrl(), history.getVodRemarks(), history.getEpisode().getNumber());
+                selected = resolved.match();
+                if (resolved.found()) flagIndex = resolved.flagIndex();
+            }
+            if (!selected.found()) {
+                String historyName = history == null ? "" : history.getVodRemarks();
+                String historyFlag = history == null ? "" : history.getVodFlag();
+                String historyUrl = history == null ? "" : history.getEpisodeUrl();
+                selected = EpisodeOrder.defaultForNewHistory(vod.getFlags().get(flagIndex).getEpisodes(),
+                        historyFlag, historyUrl, keep != null && !keep.isEmpty() ? keep : historyName);
+                if (!selected.found()) Notify.show(R.string.detail_select_episode_first);
+            }
             for (Flag flag : vod.getFlags()) {
                 for (Episode episode : flag.getEpisodes()) episode.setSelected(false);
+                EpisodeOrder.OrderResult order = EpisodeOrder.sort(flag.getEpisodes(), false);
+                DetailLog.episodeOrder(order.orderMode(), false, order.positions());
             }
-            for (Episode episode : vod.getFlags().get(flagIndex).getEpisodes()) {
-                if (hitName.equals(episode.getName())) episode.setSelected(true);
-            }
+            if (selected.found()) selected.episode().setSelected(true);
             mFlagAdapter.setItems(vod.getFlags());
+            mFlagBrowse.reset(flagIndex, vod.getFlags().size());
             selectFlag(flagIndex, false);
-            // T-187-e（Round 40）判据「选中源后线路行必须刷新为该源的线路」的两处补强：
-            // ①数据侧本来就走"新源 detail → bind() → setItems(新 flags)"（switchSource:829 之后由 getResult 回调），
-            //   线路名相同/条数相近时**屏上看不出差别**，所以补 mode=（哪一态触发）+ site=（刷新后的当前源名）
-            //   + count/sel/names 四个字段，C 只需 grep `FireFlyDetail flags` 就能证明线路跟着源换了；
-            // ②横向位置：notifyDataSetChanged 只换数据，LinearLayoutManager(HORIZONTAL) 的滚动位仍停在**上一源**的位置，
-            //   观感就是"线路没切过去"——按本次选中的 flagIndex 把它滚回行首，选中项一定在屏上。
+            mEpisodeFocusPos = selected.found() ? vod.getFlags().get(flagIndex).getEpisodes().indexOf(selected.episode())
+                    : (vod.getFlags().get(flagIndex).getEpisodes().isEmpty() ? -1 : 0);
+            DetailLog.episodeResolution("detail_bind", history == null ? null : history.getEpisode(), selected.episode(), selected,
+                    history == null ? "" : history.getEpisodeUrl(), selected.found() ? selected.episode().getUrl() : "",
+                    history == null ? -1 : history.getEpisode().getNumber(), selected.found() ? selected.episode().getNumber() : -1);
             mBinding.flagRecycler.scrollToPosition(flagIndex);
             Log.d(DetailLog.TAG, "flags mode=confirm site=" + currentSourceName() + " count=" + vod.getFlags().size()
                     + " sel=" + flagIndex + " names=" + flagNames(vod));
@@ -1469,12 +1536,79 @@ public class DetailActivity extends BaseActivity {
         return site == null ? new Site() : site;
     }
 
-    private void selectFlag(int position, boolean fromFocus) {
-        if (mVideo == null || mVideo.getFlags().isEmpty()) return;
+    private boolean selectFlag(int position, boolean commit) {
+        if (mVideo == null || mVideo.getFlags().isEmpty()) return false;
         position = Math.max(0, Math.min(position, mVideo.getFlags().size() - 1));
+        if (!commit) {
+            mFlagAdapter.setSelected(position);
+            mEpisodeAdapter.setItems(mVideo.getFlags().get(position).getEpisodes());
+            mBinding.episodeRecycler.scrollToPosition(currentEpisodeIndex());
+            return true;
+        }
+        if (mVideo.getFlags().get(position).getEpisodes().isEmpty()) {
+            Notify.show(R.string.error_episode_unavailable);
+            return false;
+        }
+        int previous = mFlagAdapter.selected;
+        FlagBrowseState.ConfirmResult confirmed = mFlagBrowse.confirm(mVideo.getFlags().size());
+        DetailLog.flagState(confirmed.committed(), mFlagBrowse.getFocus(), confirmed.changed() ? "switch" : "same", false);
+        if (!confirmed.changed()) {
+            int focusPosition = sameLineEpisodeFocus(currentEpisodeIndex(), mEpisodeFocusPos, mEpisodeAdapter.getItemCount());
+            if (focusPosition < 0) return false;
+            mEpisodeFocusPos = focusPosition;
+            mBinding.episodeRecycler.scrollToPosition(focusPosition);
+            return focusAdapterPosition(mBinding.episodeRecycler, focusPosition, "episode", "ok");
+        }
+        Flag from = mVideo.getFlags().get(previous);
+        Episode fromEpisode = null;
+        for (Episode episode : from.getEpisodes()) if (episode.isSelected()) fromEpisode = episode;
+        Flag target = mVideo.getFlags().get(position);
+        // β11 R1b/R1c：没有当前选中集就不调 inherit（不落首集），按继承失败处理。
+        EpisodeOrder.MatchResult match = fromEpisode == null ? EpisodeOrder.MatchResult.miss("from_episode_missing")
+                : EpisodeOrder.inherit(fromEpisode, target.getEpisodes());
+        if (!match.found()) {
+            // β12 P1：详情页换线路同样要把当前线路切过去并渲染新线路选集，否则用户无任何一集可点；
+            // 继承失败时新线路全部集不置选中、不写历史、不起播（play() 按 mFlagAdapter.selected 取线路）。
+            DetailLog.episodeResolution("detail_line_switch_rejected", fromEpisode, null, match,
+                    fromEpisode == null ? "" : fromEpisode.getUrl(), "",
+                    fromEpisode == null ? -1 : fromEpisode.getNumber(), -1);
+            for (Episode item : target.getEpisodes()) item.setSelected(false);
+            mFlagAdapter.setSelected(position);
+            mEpisodeAdapter.setItems(target.getEpisodes());
+            mBinding.flagRecycler.scrollToPosition(position);
+            Notify.show(missingInLineMessage(fromEpisode));
+            return false;
+        }
+        Episode episode = match.episode();
+        for (Flag flag : mVideo.getFlags()) {
+            for (Episode item : flag.getEpisodes()) item.setSelected(false);
+        }
+        episode.setSelected(true);
         mFlagAdapter.setSelected(position);
-        mEpisodeAdapter.setItems(mVideo.getFlags().get(position).getEpisodes());
-        mBinding.episodeRecycler.scrollToPosition(currentEpisodeIndex());
+        mEpisodeAdapter.setItems(target.getEpisodes());
+        mEpisodeFocusPos = target.getEpisodes().indexOf(episode);
+        mBinding.flagRecycler.scrollToPosition(position);
+        mBinding.episodeRecycler.scrollToPosition(mEpisodeFocusPos);
+        History history = History.find(historyKey());
+        if (history != null) {
+            VodHistoryPolicy policy = new VodHistoryPolicy();
+            policy.updateEpisode(history, target, episode);
+            policy.saveCurrent(history);
+        }
+        cancelPreview();
+        DetailLog.episodeResolution("detail_line_switch", fromEpisode, episode, match,
+                fromEpisode == null ? "" : fromEpisode.getUrl(), episode.getUrl(),
+                fromEpisode == null ? -1 : fromEpisode.getNumber(), episode.getNumber());
+        focusCurrentEpisode();
+        return true;
+    }
+
+    /** β11 R1b＋β12 P3：换线路继承失败提示。无当前集／有当前集但集号解析不出／有集号但新线路无此集，三种文案。 */
+    private String missingInLineMessage(Episode from) {
+        if (from == null) return getString(R.string.detail_select_episode_first);
+        int number = from.getNumber();
+        return number > 0 ? getString(R.string.error_episode_missing_in_line, number)
+                : getString(R.string.error_episode_unmatched_in_line);
     }
 
     /** T-187-e 日志字段：最多前 3 条线路名，竖线分隔；名称来自站点 playFrom，不含 URL，可直打。 */
@@ -1488,10 +1622,10 @@ public class DetailActivity extends BaseActivity {
     }
 
     private int currentEpisodeIndex() {
-        if (mVideo == null) return 0;
+        if (mVideo == null) return -1;
         List<Episode> episodes = currentEpisodes();
         for (int i = 0; i < episodes.size(); i++) if (episodes.get(i).isSelected()) return i;
-        return 0;
+        return -1;
     }
 
     private List<Episode> currentEpisodes() {
@@ -1514,17 +1648,41 @@ public class DetailActivity extends BaseActivity {
         List<Episode> episodes = currentEpisodes();
         Episode target = null;
         for (Episode episode : episodes) if (episode.isSelected()) target = episode;
-        if (target == null && !episodes.isEmpty()) target = episodes.get(0);
+        if (target == null) {
+            Notify.show(R.string.detail_select_episode_first);
+            return;
+        }
         play(target);
     }
 
     private void play(Episode episode) {
-        if (mVideo == null || episode == null) return;
+        if (mVideo == null || episode == null || mVideo.getFlags().isEmpty()) return;
+        Flag flag = mVideo.getFlags().get(mFlagAdapter.selected);
+        Episode target = null;
+        for (Episode candidate : flag.getEpisodes()) {
+            if (candidate == episode || (candidate.getUrl().equals(episode.getUrl())
+                    && candidate.getName().equals(episode.getName()))) {
+                target = candidate;
+                break;
+            }
+        }
+        if (target == null) return;
+        int oldPosition = -1;
+        for (int i = 0; i < flag.getEpisodes().size(); i++) {
+            if (flag.getEpisodes().get(i).isSelected()) {
+                oldPosition = i;
+                break;
+            }
+        }
+        for (Episode candidate : flag.getEpisodes()) candidate.setSelected(false);
+        target.setSelected(true);
+        mEpisodeFocusPos = flag.getEpisodes().indexOf(target);
+        mEpisodeAdapter.refreshSelection(oldPosition, mEpisodeFocusPos);
         stopPreview(true);
         mReturnedFromPlayer = true;
         // Round 38 / R2③：改走 startFromDetail（写入 fromDetail 标记）——播放页 BACK 判定"栈下已有详情页"，
         // 只回这张详情页，不再补开第二张。
-        VideoActivity.startFromDetail(this, mKey, mId, mName, mPic, episode.getName());
+        VideoActivity.startFromDetail(this, mKey, mId, mName, mPic, target.getName(), flag.getFlag(), target.getUrl());
     }
 
     /**
@@ -1765,10 +1923,14 @@ public class DetailActivity extends BaseActivity {
         String key = mKey;
         String flagName = flag.getFlag();
         String url = episode.getUrl();
+        String historyKey = historyKey();
         mPreviewExecutor.execute(() -> {
             boolean ok = false;
             Result result = null;
+            PreviewStart previewStart = null;
             try {
+                previewStart = resolvePreviewStart(historyKey, flag, episode);
+                logPreviewResume(previewStart);
                 result = SiteApi.playerContent(key, flagName, url);
                 // 预览仅走直链：需 parse/嗅探/DRM 的源自动回落海报（绝不黑屏）
                 ok = result != null && !result.hasMsg() && !result.needParse() && !result.getRealUrl().isEmpty() && result.getDrm() == null;
@@ -1776,20 +1938,67 @@ public class DetailActivity extends BaseActivity {
             }
             final boolean ready = ok;
             final Result payload = result;
+            final long startPositionMs = previewStart == null ? 0L : previewStart.startPositionMs();
             mHandler.post(() -> {
                 if (token != mPreviewToken) return;
-                if (ready) startPreviewPlayer(key, payload, episode);
+                if (ready) startPreviewPlayer(key, payload, episode, startPositionMs);
                 else previewUnavailable();
             });
         });
     }
 
-    private void startPreviewPlayer(String key, Result result, Episode episode) {
+    private PreviewStart resolvePreviewStart(String historyKey, Flag flag, Episode episode) {
+        History history = null;
+        try {
+            Task.awaitSerial();
+            if (historyKey != null && !historyKey.isEmpty()) history = History.find(historyKey);
+        } catch (Throwable ignored) {
+            return PreviewStart.miss(C.TIME_UNSET, C.TIME_UNSET, "history_read_failed");
+        }
+        long position = history == null ? C.TIME_UNSET : history.getPosition();
+        long duration = history == null ? C.TIME_UNSET : history.getDuration();
+        if (history == null) return PreviewStart.miss(position, duration, "no_history");
+        if (flag == null || episode == null) return PreviewStart.miss(position, duration, "identity_missing");
+        String line = flag.getFlag();
+        if (line.isEmpty() || !line.equals(history.getVodFlag())) {
+            return PreviewStart.miss(position, duration, "line_mismatch");
+        }
+        EpisodeOrder.FlagMatch match = EpisodeOrder.resolveHistory(Collections.singletonList(flag), line,
+                history.getEpisodeUrl(), history.getVodRemarks(), history.getEpisode().getNumber());
+        if (!match.found()) return PreviewStart.miss(position, duration, match.match().fallbackReason());
+        if (match.episode() != episode) return PreviewStart.miss(position, duration, "episode_mismatch");
+        long startPositionMs = Math.max(history.getOpening(), position);
+        if (position < 0 || duration <= 0 || startPositionMs < 0) {
+            return new PreviewStart(0L, true, position, duration, match.match().matchMode(), "invalid_progress");
+        }
+        if (startPositionMs >= duration) {
+            return new PreviewStart(0L, true, position, duration, match.match().matchMode(), "progress_at_end");
+        }
+        return new PreviewStart(startPositionMs, true, position, duration, match.match().matchMode(), "");
+    }
+
+    private void logPreviewResume(PreviewStart previewStart) {
+        Log.d(DetailLog.TAG, "stage=preview_resume historyHit=" + previewStart.historyHit()
+                + " startPositionMs=" + previewStart.startPositionMs()
+                + " historyPositionMs=" + previewStart.historyPositionMs()
+                + " historyDurationMs=" + previewStart.historyDurationMs()
+                + " matchMode=" + previewStart.matchMode()
+                + " fallbackReason=" + previewStart.fallbackReason());
+    }
+
+    private record PreviewStart(long startPositionMs, boolean historyHit, long historyPositionMs,
+                                long historyDurationMs, String matchMode, String fallbackReason) {
+        private static PreviewStart miss(long position, long duration, String reason) {
+            return new PreviewStart(0L, false, position, duration, "none", reason);
+        }
+    }
+
+    private void startPreviewPlayer(String key, Result result, Episode episode, long startPositionMs) {
         releasePreviewPlayer();
         try {
             PlaySpec spec = PlaySpec.from(result, key, null).checkUa();
             MediaItem item = MediaItemFactory.from(spec);
-            mPreviewPlayer = new ExoPlayer.Builder(this).setMediaSourceFactory(new ExoMediaSourceFactory()).build();
+            mPreviewPlayer = new ExoPlayer.Builder(this).setMediaSourceFactory(new ExoMediaSourceFactory(EffectiveConfig.fromCurrentSettings())).build();
             mPreviewPlayer.setVolume(0f); // 静音预览
             mPreviewPlayer.setVideoTextureView(mBinding.preview);
             mPreviewPlayer.addListener(new Player.Listener() {
@@ -1815,7 +2024,7 @@ public class DetailActivity extends BaseActivity {
                     applyPreviewFit();
                 }
             });
-            mPreviewPlayer.setMediaItem(item);
+            mPreviewPlayer.setMediaItem(item, startPositionMs);
             mPreviewPlayer.prepare();
             mPreviewPlayer.setPlayWhenReady(true);
             // T-302：先按当前已知的视频尺寸铺一次（READY 前 view 还没尺寸会在方法内自留一次重试）
@@ -1981,9 +2190,42 @@ public class DetailActivity extends BaseActivity {
         // 播放页返回=确认态静音续播当前画面（v1.5-24；v1 重新拉起当前集预览）
         if (mReturnedFromPlayer && mVideo != null && !currentEpisodes().isEmpty()) {
             mReturnedFromPlayer = false;
-            Episode current = currentEpisodes().get(currentEpisodeIndex());
-            requestPreview(current, 0);
+            syncDetailFromLatestHistory();
         }
+    }
+
+    private void syncDetailFromLatestHistory() {
+        Task.awaitSerial();
+        int oldNumber = -1;
+        for (Episode episode : currentEpisodes()) if (episode.isSelected()) {
+            oldNumber = episode.getNumber();
+            break;
+        }
+        History history = History.find(historyKey());
+        if (history == null) {
+            DetailLog.detailResume(null, null, oldNumber, -1, true, "unsynced", "history_missing");
+            return;
+        }
+        EpisodeOrder.FlagMatch resolved = EpisodeOrder.resolveHistory(mVideo.getFlags(), history.getVodFlag(),
+                history.getEpisodeUrl(), history.getVodRemarks(), history.getEpisode().getNumber());
+        if (!resolved.found()) {
+            DetailLog.detailResume(history, null, oldNumber, -1, true, "unsynced", resolved.match().fallbackReason());
+            return;
+        }
+        Flag targetFlag = mVideo.getFlags().get(resolved.flagIndex());
+        Episode target = resolved.episode();
+        for (Flag flag : mVideo.getFlags()) flag.setSelected(targetFlag);
+        for (Episode episode : targetFlag.getEpisodes()) episode.setSelected(false);
+        target.setSelected(true);
+        mFlagAdapter.setSelected(resolved.flagIndex());
+        mFlagBrowse.reset(resolved.flagIndex(), mVideo.getFlags().size());
+        mEpisodeAdapter.setItems(targetFlag.getEpisodes());
+        mEpisodeFocusPos = targetFlag.getEpisodes().indexOf(target);
+        mBinding.flagRecycler.scrollToPosition(resolved.flagIndex());
+        mBinding.episodeRecycler.scrollToPosition(mEpisodeFocusPos);
+        DetailLog.detailResume(history, target, oldNumber, target.getNumber(), true, "synced", "");
+        focusCurrentEpisode();
+        requestPreview(target, 0);
     }
 
     /** β19 / T-311 判据②：BACK **先收换源列表**并把焦点交回「换源」按钮；列表已收起后才走系统退页（第二下）。 */
@@ -2152,23 +2394,21 @@ public class DetailActivity extends BaseActivity {
             Flag item = items.get(position);
             holder.binding.text.setText(item.getShow());
             holder.binding.text.setSelected(position == selected);
-            // 线路行左右键=行内切值：聚焦即去抖切换（v1.8-32），零预览请求
+            // 左右移动只记录浏览焦点；确定键才提交线路。
             holder.binding.text.setOnFocusChangeListener((v, hasFocus) -> {
                 if (!hasFocus) return;
-                scheduleFlagSelect(holder.getBindingAdapterPosition());
-                if (isSingleEpisode() && !currentEpisodes().isEmpty()) requestPreview(currentEpisodes().get(0), 0);
-                else cancelPreview();
+                int adapterPosition = holder.getBindingAdapterPosition();
+                if (adapterPosition < 0 || !mFlagBrowse.browse(adapterPosition, mFlagAdapter.getItemCount())) return;
+                DetailLog.flagState(mFlagBrowse.getCommitted(), adapterPosition, "browse", true);
+                cancelPreview();
             });
-            // OK=焦点下移到集数网格（v1.8-33）
             holder.binding.text.setOnKeyListener((v, keyCode, event) -> {
-                if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER && event.getAction() == KeyEvent.ACTION_DOWN) {
-                    // β17 / T-301② 判据④：线路项按 OK 必须留痕（旧写法只有一句 requestFocus，屏上"无反应"时日志里什么都没有）
-                    // 复用本页既有 logMove 字段口径（tag=FireFlyFocus），why 位写 ok 与方向键区分；抢不到焦点就不吃键
-                    boolean moved = mBinding.episodeRecycler.requestFocus();
-                    logMove(v, moved ? mBinding.episodeRecycler : null, L_EPISODE, false, moved, "ok");
-                    return moved;
-                }
-                return false;
+                boolean confirm = keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER;
+                if (!confirm || event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() > 0) return false;
+                int adapterPosition = holder.getBindingAdapterPosition();
+                if (adapterPosition < 0) return false;
+                if (!mFlagBrowse.browse(adapterPosition, mFlagAdapter.getItemCount())) return false;
+                return selectFlag(adapterPosition, true);
             });
         }
 
@@ -2186,12 +2426,6 @@ public class DetailActivity extends BaseActivity {
                 this.binding = binding;
             }
         }
-    }
-
-    private void scheduleFlagSelect(int position) {
-        if (mFlagPending != null) mHandler.removeCallbacks(mFlagPending);
-        mFlagPending = () -> selectFlag(position, true);
-        mHandler.postDelayed(mFlagPending, SWITCH_DEBOUNCE);
     }
 
     // β35 模块 B：选集显示名的四步裁剪原是本件私有拷贝，现下沉到 leanback 源集 utils/EpisodeNameUtil
@@ -2223,6 +2457,22 @@ public class DetailActivity extends BaseActivity {
             // β20 / T-322：详情页选集卡改专属布局 adapter_detail_episode（单行 38px 高、11sp、marquee、
             // 宽自适应只设上限）；adapter_episode.xml 留给播放页选集面板（ui/adapter/EpisodeAdapter）。
             return new Holder(AdapterDetailEpisodeBinding.inflate(LayoutInflater.from(parent.getContext()), parent, false));
+        }
+
+        public void refreshSelection(int oldPosition, int newPosition) {
+            if (oldPosition >= 0 && oldPosition < getItemCount()) notifyItemChanged(oldPosition, PAYLOAD_EPISODE_SELECTION);
+            if (newPosition >= 0 && newPosition < getItemCount() && newPosition != oldPosition) {
+                notifyItemChanged(newPosition, PAYLOAD_EPISODE_SELECTION);
+            }
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull Holder holder, int position, @NonNull List<Object> payloads) {
+            if (payloads.contains(PAYLOAD_EPISODE_SELECTION)) {
+                holder.binding.text.setSelected(items.get(position).isSelected());
+                return;
+            }
+            onBindViewHolder(holder, position);
         }
 
         @Override

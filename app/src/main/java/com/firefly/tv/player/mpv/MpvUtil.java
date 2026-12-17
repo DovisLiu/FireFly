@@ -10,10 +10,9 @@ import androidx.media3.mpvplayer.MpvPlayerConfig;
 import androidx.media3.mpvplayer.MpvSubtitleOptions;
 
 import com.firefly.tv.App;
+import com.firefly.tv.player.config.EffectiveConfig;
+import com.firefly.tv.player.exo.CacheMaintenance;
 import com.firefly.tv.player.track.LangUtil;
-import com.firefly.tv.setting.DecodeSetting;
-import com.firefly.tv.setting.PlayerSetting;
-import com.firefly.tv.setting.PreloadSetting;
 import com.firefly.tv.setting.SubtitleSetting;
 import com.github.catvod.utils.Path;
 
@@ -44,8 +43,8 @@ public final class MpvUtil {
         }
     }
 
-    public static MpvPlayer buildPlayer(int decode, Player.Listener listener) {
-        MpvPlayer player = new MpvPlayer.Builder(App.get()).setDecode(decode).setConfig(buildConfig()).build();
+    public static MpvPlayer buildPlayer(int decode, Player.Listener listener, EffectiveConfig config) {
+        MpvPlayer player = new MpvPlayer.Builder(App.get()).setDecode(decode).setConfig(buildConfig(config)).build();
         setPreferredTextLanguages(player);
         player.addListener(listener);
         return player;
@@ -55,18 +54,18 @@ public final class MpvUtil {
         player.setSubtitleOptions(buildSubtitleOptions());
     }
 
-    private static MpvPlayerConfig buildConfig() {
+    private static MpvPlayerConfig buildConfig(EffectiveConfig config) {
         File configDir = Path.mpv();
         File cacheDir = Path.mpvCache();
-        MpvPlayerConfig.Builder builder = new MpvPlayerConfig.Builder().addConfigDirectory(configDir).addAndroidFontConfig(configDir, cacheDir).addAndroidDefaults(buildAndroidOptions(cacheDir)).addTlsCaFileFromAsset(App.get(), ASSET_CA_FILE, Path.files(ASSET_CA_FILE)).addAndroidSubtitleOptions(App.get(), buildSubtitleOptions());
-        addPreloadOptions(builder);
+        MpvPlayerConfig.Builder builder = new MpvPlayerConfig.Builder().addConfigDirectory(configDir).addAndroidFontConfig(configDir, cacheDir).addAndroidDefaults(buildAndroidOptions(cacheDir, config)).addTlsCaFileFromAsset(App.get(), ASSET_CA_FILE, Path.files(ASSET_CA_FILE)).addAndroidSubtitleOptions(App.get(), buildSubtitleOptions());
+        addPreloadOptions(builder, config);
         return builder.build();
     }
 
-    private static MpvAndroidOptions buildAndroidOptions(File shaderCacheDirectory) {
-        MpvAndroidOptions.Builder builder = new MpvAndroidOptions.Builder().setShaderCacheDirectory(shaderCacheDirectory).setAudioPassthroughEnabled(DecodeSetting.isAudioPassThrough()).setDolbyVisionOutputPolicy(DecodeSetting.getDolbyVisionOutputPolicy());
-        builder.setGpuNextEnabled(PlayerSetting.isMpvGpuNext());
-        builder.setVulkanEnabled(PlayerSetting.isMpvVulkan());
+    private static MpvAndroidOptions buildAndroidOptions(File shaderCacheDirectory, EffectiveConfig config) {
+        MpvAndroidOptions.Builder builder = new MpvAndroidOptions.Builder().setShaderCacheDirectory(shaderCacheDirectory).setAudioPassthroughEnabled(config.audioPassthrough).setDolbyVisionOutputPolicy(config.dolbyVisionOutputPolicy);
+        builder.setGpuNextEnabled(config.mpvGpuNext);
+        builder.setVulkanEnabled(config.mpvVulkan);
         return builder.build();
     }
 
@@ -74,9 +73,9 @@ public final class MpvUtil {
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setPreferredTextLanguages(LangUtil.getPreferredTextLanguages()).build());
     }
 
-    private static void addPreloadOptions(MpvPlayerConfig.Builder builder) {
-        if (!PreloadSetting.isEnabled()) return;
-        builder.addDiskCacheOptions(Path.mpvCache(), PreloadSetting.getTimeSeconds());
+    private static void addPreloadOptions(MpvPlayerConfig.Builder builder, EffectiveConfig config) {
+        if (!config.preloadEnabled || !CacheMaintenance.isUsable()) return;
+        builder.addDiskCacheOptions(Path.mpvCache(), config.preloadDurationSeconds);
     }
 
     private static MpvSubtitleOptions buildSubtitleOptions() {

@@ -5,11 +5,14 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.view.Display;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -18,6 +21,7 @@ import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.Observer;
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
@@ -34,7 +38,9 @@ import com.firefly.tv.R;
 import com.firefly.tv.bean.Result;
 import com.firefly.tv.playback.PlaybackIntent;
 import com.firefly.tv.player.PlayerManager;
+import com.firefly.tv.player.config.EffectiveConfig;
 import com.firefly.tv.player.media.PlaySpec;
+import com.firefly.tv.server.Server;
 import com.firefly.tv.service.PlaybackService;
 import com.firefly.tv.setting.DanmakuSetting;
 import com.firefly.tv.setting.PlayerSetting;
@@ -152,6 +158,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     public void toggleDebugView() {
         // media3 fork 的 PlayerView 无 debug 视图，仅保留设置状态切换
         PlayerSetting.putDebug(!PlayerSetting.isDebug());
+        if (PlayerSetting.isDebug()) Toast.makeText(this, Server.get().getAddress() + "/playback/diag", Toast.LENGTH_LONG).show();
     }
 
     public void onChoose() {
@@ -392,6 +399,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         if (initialized) return;
         initialized = true;
         onServiceConnected();
+        configurePlayerView();
     }
 
     private void closePiP() {
@@ -415,11 +423,39 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
     private void configurePlayerView() {
         PlayerView playerView = getPlayerView();
-        playerView.setRender(PlayerSetting.getRender());
+        EffectiveConfig config = mService != null ? player().getEffectiveConfig() : EffectiveConfig.fromCurrentSettings();
+        playerView.setRender(config.renderType);
         playerView.setDanmakuOkHttpClient(OkHttp.player());
         playerView.setDanmakuEnabled(DanmakuSetting.isShow());
         playerView.setDanmakuConfig(DanmakuSetting.getConfig());
         SubtitleSetting.applyStyle(this, playerView.getSubtitleView());
+        applyFrameRateMatching(config);
+    }
+
+    private void applyFrameRateMatching(EffectiveConfig config) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
+        WindowManager.LayoutParams params = getWindow().getAttributes();
+        if (!config.frameRateMatching || mService == null) {
+            params.preferredDisplayModeId = 0;
+            getWindow().setAttributes(params);
+            return;
+        }
+        Format format = player().getSelectedVideoFormat();
+        Display display = getDisplay();
+        if (format == null || display == null || format.frameRate <= 0) return;
+        Display.Mode best = null;
+        float bestDelta = Float.MAX_VALUE;
+        for (Display.Mode mode : display.getSupportedModes()) {
+            float ratio = mode.getRefreshRate() / format.frameRate;
+            if (ratio < 1 || Math.abs(ratio - Math.round(ratio)) >= 0.02f) continue;
+            float delta = Math.abs(mode.getRefreshRate() - format.frameRate);
+            if (delta < bestDelta) {
+                best = mode;
+                bestDelta = delta;
+            }
+        }
+        params.preferredDisplayModeId = best == null ? 0 : best.getModeId();
+        getWindow().setAttributes(params);
     }
 
     private void syncDanmakuSource() {
@@ -494,7 +530,9 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
         @Override
         public void onTracksChanged() {
-            if (isOwner()) PlaybackActivity.this.onTracksChanged();
+            if (!isOwner()) return;
+            PlaybackActivity.this.onTracksChanged();
+            if (mService != null) applyFrameRateMatching(player().getEffectiveConfig());
         }
 
         @Override
@@ -514,7 +552,9 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
         @Override
         public void onPlayerRebuild(Player player) {
-            if (isOwner()) syncPlayerView(player);
+            if (!isOwner()) return;
+            syncPlayerView(player);
+            configurePlayerView();
         }
 
         @Override
@@ -562,7 +602,9 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
 
     @Override
     public void onPlaybackStateChanged(int state) {
-        if (isOwner()) onStateChanged(state);
+        if (!isOwner()) return;
+        onStateChanged(state);
+        if (state == Player.STATE_READY && mService != null) applyFrameRateMatching(player().getEffectiveConfig());
     }
 
     @Override

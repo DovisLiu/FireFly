@@ -71,11 +71,14 @@ public class HistoryAdapter extends BaseDiffAdapter<History, HistoryAdapter.View
         History item = getItem(position);
         holder.binding.name.setText(item.getVodName());
         // β83 第6条（Q3 甲）：右上源名与右下备注一律不显——写法逐字对齐 leanback 首页行的历史档。
-        // β35 模块 A：左上不再显长集名，改「第N集」——从集名解析集号（SxxExx 优先，再 EP／第／E），解析不出即 GONE。
-        Integer episode = EpisodeNameUtil.episodeNumber(item.getVodRemarks());
-        String label = episode == null ? "" : "第" + episode + "集";
+        // β35 模块 A：左上不再显长集名——从集名解析集号（SxxExx 优先，再 EP／第／E）。
+        // β8 R1＋R2：左上字样＝详情页选集格同款 episodeLabel（角标与详情页同字样）；显隐只看文本空不空，
+        // 解析不出集号也上屏（落回剥后原名），不再拿集号当闸门，仅 vodRemarks 为空才 GONE。
+        String label = EpisodeNameUtil.episodeLabel(item.getVodRemarks());
         holder.binding.year.setText(label);
-        holder.binding.year.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
+        // β8 裁2：显隐判据走 `trim().isEmpty()`（纯空白不留一个只有背景的空胶囊），文本仍是未 trim 原值⇒与详情页逐字一致。
+        // 不用 String.isBlank()：那是 API 30＋，本包 minSdk 24，与 leanback 四处同一判据（R4）。
+        holder.binding.year.setVisibility(label.trim().isEmpty() ? View.GONE : View.VISIBLE);
         holder.binding.site.setVisibility(View.GONE);
         holder.binding.remark.setVisibility(View.GONE);
         holder.binding.progress.setMax((int) item.getDuration());

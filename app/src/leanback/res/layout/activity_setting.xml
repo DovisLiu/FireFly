@@ -239,6 +239,90 @@
                 </androidx.appcompat.widget.LinearLayoutCompat>
 
                 <androidx.appcompat.widget.LinearLayoutCompat
+                    android:id="@+id/lightweight"
+                    style="@style/SettingRow">
+                    <com.google.android.material.textview.MaterialTextView
+                        style="@style/SettingRowTitle"
+                        android:text="@string/player_perf_lightweight" />
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/lightweightText"
+                        style="@style/SettingRowValue"
+                        tools:text="Off" />
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:id="@+id/adaptiveDowngrade"
+                    style="@style/SettingRow">
+                    <com.google.android.material.textview.MaterialTextView
+                        style="@style/SettingRowTitle"
+                        android:text="@string/player_perf_adaptive_downgrade" />
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/adaptiveDowngradeText"
+                        style="@style/SettingRowValue"
+                        tools:text="Off" />
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:id="@+id/forceHighest"
+                    style="@style/SettingRow">
+                    <com.google.android.material.textview.MaterialTextView
+                        style="@style/SettingRowTitle"
+                        android:text="@string/player_perf_force_highest" />
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/forceHighestText"
+                        style="@style/SettingRowValue"
+                        tools:text="On" />
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:id="@+id/decodeRetry"
+                    style="@style/SettingRow">
+                    <com.google.android.material.textview.MaterialTextView
+                        style="@style/SettingRowTitle"
+                        android:text="@string/player_perf_decode_retry" />
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/decodeRetryText"
+                        style="@style/SettingRowValue"
+                        tools:text="On" />
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:id="@+id/autoSwitchEngine"
+                    style="@style/SettingRow">
+                    <com.google.android.material.textview.MaterialTextView
+                        style="@style/SettingRowTitle"
+                        android:text="@string/player_perf_auto_switch_engine" />
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/autoSwitchEngineText"
+                        style="@style/SettingRowValue"
+                        tools:text="Off" />
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:id="@+id/frameRateMatching"
+                    style="@style/SettingRow">
+                    <com.google.android.material.textview.MaterialTextView
+                        style="@style/SettingRowTitle"
+                        android:text="@string/player_perf_frame_rate_matching" />
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/frameRateMatchingText"
+                        style="@style/SettingRowValue"
+                        tools:text="Off" />
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:id="@+id/audioDecoderFallback"
+                    style="@style/SettingRow">
+                    <com.google.android.material.textview.MaterialTextView
+                        style="@style/SettingRowTitle"
+                        android:text="@string/player_perf_audio_decoder_fallback" />
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/audioDecoderFallbackText"
+                        style="@style/SettingRowValue"
+                        tools:text="On" />
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <androidx.appcompat.widget.LinearLayoutCompat
                     android:id="@+id/decode"
                     style="@style/SettingRow">
                     <com.google.android.material.textview.MaterialTextView

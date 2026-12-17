@@ -94,8 +94,19 @@ public class Flag implements Parcelable, Diffable<Flag> {
             String[] split = urls[i].split("\\$", 2);
             String number = String.format(Locale.getDefault(), "%02d", i + 1);
             Episode episode = split.length > 1 ? Episode.create(split[0].isEmpty() ? number : split[0].trim(), split[1]) : Episode.create(number, urls[i]);
+            episode.setIndex(i);
             if (!getEpisodes().contains(episode)) getEpisodes().add(episode);
         }
+        sortEpisodes(false);
+    }
+
+    public void sortEpisodes(boolean reversed) {
+        Episode selected = null;
+        for (Episode episode : getEpisodes()) if (episode.isSelected()) selected = episode;
+        EpisodeOrder.OrderResult order = EpisodeOrder.sort(getEpisodes(), reversed);
+        episodes.clear();
+        episodes.addAll(order.episodes());
+        setPosition(selected == null ? -1 : episodes.indexOf(selected));
     }
 
     public boolean isSelected() {
@@ -142,9 +153,9 @@ public class Flag implements Parcelable, Diffable<Flag> {
     public void mergeEpisodes(List<Episode> items, boolean rev) {
         for (Episode item : items) {
             if (getEpisodes().contains(item)) continue;
-            if (rev) getEpisodes().add(0, item);
-            else getEpisodes().add(item);
+            getEpisodes().add(item);
         }
+        sortEpisodes(rev);
     }
 
     public Flag trans() {

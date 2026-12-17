@@ -81,13 +81,16 @@ public class KeepPresenter extends Presenter {
         setClickListener(holder.view, item);
         holder.binding.name.setText(item.getVodName());
         // β83 第6条（Q3 甲）：收藏行左上角标，与 HistoryPresenter 同一节点（year 位）；源名不进卡面。
-        // β35 模块 A：左上优先显新列 vodShowRemarks 原文（与网格卡同文本口径）；老记录该列空 ⇒ 回落旧列解析集号
-        // 「第N集」；再不出 ⇒ GONE。写法与 mobile KeepAdapter 同一条尺。
+        // β35 模块 A：左上优先显新列 vodShowRemarks 原文（与网格卡同文本口径）；老记录该列空 ⇒ 回落旧列取值。
+        // 写法与 mobile KeepAdapter 同一条尺。
         String show = item.getVodShowRemarks();
-        Integer episode = EpisodeNameUtil.episodeNumber(item.getVodRemarks());
-        String label = show == null || show.isEmpty() ? (episode == null ? "" : "第" + episode + "集") : show;
+        // β8 R1＋R2＋R3（乙案）：vodShowRemarks 非空→显原文（不清洗不截断，与 β35 现状逐字一致）；
+        // 该列空→回落详情页选集格同款 episodeLabel（角标与详情页同字样，无集号也上屏）；再为空才 GONE。
+        String label = show == null || show.isEmpty() ? EpisodeNameUtil.episodeLabel(item.getVodRemarks()) : show;
         holder.binding.year.setText(label);
-        holder.binding.year.setVisibility(label.isEmpty() ? View.GONE : View.VISIBLE);
+        // β8 裁2：显隐判据走 `trim().isEmpty()`（任一档取到的文本若是纯空白就不留空胶囊），setText 仍是未 trim 原值⇒与详情页逐字一致。
+        // 不用 String.isBlank()：那是 API 30＋，本包 minSdk 24、电视 Android 9／API 28，属 β27 同型的运行期 NoSuchMethodError 坑。
+        holder.binding.year.setVisibility(label.trim().isEmpty() ? View.GONE : View.VISIBLE);
         holder.binding.site.setVisibility(View.GONE);
         holder.binding.remark.setVisibility(View.GONE);
         // T-303：删除态遮罩的可见性重绑与 HistoryPresenter:81 同一写法（同一视觉＝同一节点语义）。

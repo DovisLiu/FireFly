@@ -17,6 +17,7 @@ import androidx.media3.exoplayer.trackselection.DecodeTrackSelector;
 import androidx.media3.exoplayer.trackselection.TrackSelector;
 
 import com.firefly.tv.App;
+import com.firefly.tv.player.config.EffectiveConfig;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -34,12 +35,12 @@ final class ExoPlayerSession {
     @Nullable
     private PreloadRequest preloadRequest;
 
-    ExoPlayerSession(int decode, Player.Listener listener, AudioProcessor audioProcessor) {
-        this.trackSelectorFactory = new DecodeTrackSelectorFactory(decode);
-        DefaultPreloadManager.Builder builder = new DefaultPreloadManager.Builder(App.get(), ignored -> DefaultPreloadManager.PreloadStatus.specifiedRangeLoaded(getPreloadStartPositionMs(), PRELOAD_DURATION_MS)).setMediaSourceFactorySupplier(ExoMediaSourceFactory.supplier()).setRenderersFactory(ExoUtil.buildRenderersFactory(audioProcessor)).setTrackSelectorFactory(trackSelectorFactory).setLoadControl(ExoUtil.buildLoadControl(MAX_PRELOAD_BUFFER_BYTES));
+    ExoPlayerSession(int decode, Player.Listener listener, AudioProcessor audioProcessor, EffectiveConfig config) {
+        this.trackSelectorFactory = new DecodeTrackSelectorFactory(decode, config);
+        DefaultPreloadManager.Builder builder = new DefaultPreloadManager.Builder(App.get(), ignored -> DefaultPreloadManager.PreloadStatus.specifiedRangeLoaded(getPreloadStartPositionMs(), PRELOAD_DURATION_MS)).setMediaSourceFactorySupplier(ExoMediaSourceFactory.supplier(config)).setRenderersFactory(ExoUtil.buildRenderersFactory(audioProcessor, config)).setTrackSelectorFactory(trackSelectorFactory).setLoadControl(ExoUtil.buildLoadControl(MAX_PRELOAD_BUFFER_BYTES, config));
         this.preloadManager = builder.build();
         this.preloadManager.addListener(new PreloadListener());
-        this.player = ExoUtil.buildPlayer(listener, builder);
+        this.player = ExoUtil.buildPlayer(listener, builder, config);
     }
 
     ExoPlayer player() {
@@ -47,7 +48,11 @@ final class ExoPlayerSession {
     }
 
     void setDecode(int decode) {
-        trackSelectorFactory.setDecode(decode);
+        setDecode(decode, false);
+    }
+
+    void setDecode(int decode, boolean forceSoftware) {
+        trackSelectorFactory.setDecode(decode, forceSoftware);
     }
 
     void preload(MediaItem mediaItem, long startPositionMs) {
@@ -55,14 +60,26 @@ final class ExoPlayerSession {
         if (request.equals(preloadRequest)) return;
         clearPreload();
         preloadRequest = request;
-        preloadManager.add(request.mediaItem(), 0);
-        preloadManager.invalidate();
+        try {
+            preloadManager.add(request.mediaItem(), 0);
+            preloadManager.invalidate();
+        } catch (Throwable error) {
+            preloadRequest = null;
+            Log.w(TAG, "Preload start failed");
+        }
     }
 
     @Nullable
     MediaSource usePreloadedMediaSource(MediaItem mediaItem) {
         PreloadRequest request = preloadRequest;
-        if (request != null && mediaItem.equals(request.mediaItem())) return preloadManager.getMediaSource(request.mediaItem());
+        if (request != null && mediaItem.equals(request.mediaItem())) {
+            try {
+                return preloadManager.getMediaSource(request.mediaItem());
+            } catch (Throwable error) {
+                clearPreload();
+                return null;
+            }
+        }
         clearPreload();
         return null;
     }
@@ -71,7 +88,10 @@ final class ExoPlayerSession {
         PreloadRequest request = preloadRequest;
         if (request == null) return;
         preloadRequest = null;
-        preloadManager.remove(request.mediaItem());
+        try {
+            preloadManager.remove(request.mediaItem());
+        } catch (Throwable ignored) {
+        }
     }
 
     void release() {
@@ -98,7 +118,7 @@ final class ExoPlayerSession {
         @Override
         public void onError(PreloadException exception) {
             if (!isPreloaded(exception.mediaItem)) return;
-            Log.w(TAG, "Preload failed", exception);
+            Log.w(TAG, "Preload failed");
             clearPreload();
         }
     }
@@ -109,24 +129,27 @@ final class ExoPlayerSession {
     private static final class DecodeTrackSelectorFactory implements TrackSelector.Factory {
 
         private final List<DecodeTrackSelector> trackSelectors = new ArrayList<>(2);
+        private final EffectiveConfig config;
         private int decode;
+        private boolean forceSoftware;
 
-        private DecodeTrackSelectorFactory(int decode) {
+        private DecodeTrackSelectorFactory(int decode, EffectiveConfig config) {
             this.decode = decode;
+            this.config = config;
         }
 
         @NonNull
         @Override
         public TrackSelector createTrackSelector(@NonNull Context context) {
-            DecodeTrackSelector trackSelector = ExoUtil.buildTrackSelector(decode);
+            DecodeTrackSelector trackSelector = ExoUtil.buildTrackSelector(decode, config, forceSoftware);
             trackSelectors.add(trackSelector);
             return trackSelector;
         }
 
-        private void setDecode(int decode) {
-            if (this.decode == decode) return;
+        private void setDecode(int decode, boolean forceSoftware) {
             this.decode = decode;
-            for (DecodeTrackSelector trackSelector : trackSelectors) ExoUtil.setDecodePreferences(trackSelector, decode);
+            this.forceSoftware = forceSoftware;
+            for (DecodeTrackSelector trackSelector : trackSelectors) ExoUtil.setDecodePreferences(trackSelector, decode, config, forceSoftware);
         }
     }
 }

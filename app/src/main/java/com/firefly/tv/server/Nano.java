@@ -8,6 +8,7 @@ import com.firefly.tv.server.process.Cache;
 import com.firefly.tv.server.process.Local;
 import com.firefly.tv.server.process.Media;
 import com.firefly.tv.server.process.Parse;
+import com.firefly.tv.server.process.PlaybackDiag;
 import com.firefly.tv.server.process.Proxy;
 import com.github.catvod.utils.Asset;
 
@@ -37,6 +38,7 @@ public class Nano extends NanoHTTPD {
         process.add(new Local());
         process.add(new Media());
         process.add(new Parse());
+        process.add(new PlaybackDiag());
         process.add(new Proxy());
     }
 

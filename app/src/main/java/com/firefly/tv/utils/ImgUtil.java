@@ -97,8 +97,8 @@ public class ImgUtil {
      * ③<b>池内全坏必须兜底</b>——退回原始 url 正常发一次：宁可慢一次，不能一张都不出（{@code action=fallback-all}）。
      * <p>
      * 线程与 IO（照实写，不当作已验证的更强保证）：内存表是权威，渲染路径（{@link #load} 的绑定）<b>只读内存、不碰磁盘</b>；
-     * 冷启动那次 SP 读由 {@link #warmBadHosts()} 走 {@code Task.execute} 在后台做（{@code App.onCreate} 里调，
-     * 与既有 {@code Task.execute(Report::ping)} 同一条路）。预热没赶上的头一两次就按"域名不坏"处理 ⇒
+     * 冷启动那次 SP 读由 {@link #warmBadHosts()} 走 {@code Task.execute} 在后台做（{@code App.onCreate} 里调）。
+     * 预热没赶上的头一两次就按"域名不坏"处理 ⇒
      * 代价是多等一次，换掉首帧磁盘 IO。写侧 {@code Prefers.put} 内部是 {@code apply()}（catvod/Prefers.java:78-90），
      * 主线程调用不产生磁盘等待。
      */

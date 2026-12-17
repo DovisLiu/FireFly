@@ -82,7 +82,7 @@ public class OkHttp {
 
     public static synchronized OkHttpClient player() {
         if (get().player != null) return get().player;
-        return get().player = getBuilder().build();
+        return get().player = getBuilder().pingInterval(30, TimeUnit.SECONDS).build();
     }
 
     public static OkHttpClient client(long timeout) {

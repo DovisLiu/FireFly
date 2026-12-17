@@ -61,6 +61,7 @@
     <string name="play_switch_flag">Switching flag to <xliff:g name="name">%s</xliff:g></string>
     <string name="play_switch_site">Switching site to <xliff:g name="name">%s</xliff:g></string>
     <string name="play_switch_parse">Switching parse to <xliff:g name="name">%s</xliff:g></string>
+    <string name="play_auto_fallback_exhausted">自动候选已用完，已停止继续硬播</string>
 
     <!-- Playback Setting -->
     <string name="setting_tab_offset">Offset</string>
@@ -291,6 +292,15 @@
     <!-- Player -->
     <string name="player">Player</string>
     <string name="player_engine">Engine</string>
+    <string name="player_perf_lightweight">Lightweight playback mode</string>
+    <string name="player_perf_adaptive_downgrade">Adaptive downgrade</string>
+    <string name="player_perf_force_highest">Force highest quality</string>
+    <string name="player_perf_decode_retry">Retry on decode failure</string>
+    <string name="player_perf_auto_switch_engine">Auto-switch engine on decode failure (BETA)</string>
+    <string name="player_perf_frame_rate_matching">Frame rate matching</string>
+    <string name="player_perf_audio_decoder_fallback">Audio decoder fallback</string>
+    <string name="player_perf_decoder_prewarm">Decoder prewarm</string>
+    <string name="player_perf_lightweight_takeover">Managed by lightweight mode</string>
     <string name="player_debug">Debug</string>
     <string name="player_render">Render</string>
     <string name="player_scale">Scale</string>
@@ -364,6 +374,11 @@
     <string name="error_video_effect_dolby_vision_passthrough">Video settings are unavailable for Dolby Vision passthrough</string>
     <string name="error_play_tvbus">Error code: <xliff:g name="name">%s</xliff:g></string>
     <string name="error_detail">No play data</string>
+    <string name="error_episode_unavailable">The requested episode is unavailable. Return to the detail page and try again.</string>
+    <string name="error_episode_missing_in_line">This line has no episode %1$d. Please select one manually.</string>
+    <string name="error_episode_line_fallback">This line cannot inherit the current episode. Playing the first episode instead.</string>
+    <string name="error_episode_unmatched_in_line">This line could not match the current episode. Please select one manually.</string>
+    <string name="detail_select_episode_first">Select an episode to play.</string>
     <string name="error_empty">Nothing here 👀</string>
 
     <!-- Update -->
