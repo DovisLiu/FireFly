@@ -1968,13 +1968,17 @@ public class DetailActivity extends BaseActivity {
         if (!match.found()) return PreviewStart.miss(position, duration, match.match().fallbackReason());
         if (match.episode() != episode) return PreviewStart.miss(position, duration, "episode_mismatch");
         long startPositionMs = Math.max(history.getOpening(), position);
-        if (position < 0 || duration <= 0 || startPositionMs < 0) {
+        // 与 VodHistoryPolicy.startPositionMs 同口径：进度不可信≠片头设置无效。position／duration 无效但
+        // opening 已设（>0）时，预览起点取 opening，不再因 position<0 直接回 0L（否则详情页预览也不跳片头）。
+        boolean invalidProgress = position < 0 || duration <= 0;
+        if (invalidProgress && startPositionMs < 0) {
             return new PreviewStart(0L, true, position, duration, match.match().matchMode(), "invalid_progress");
         }
-        if (startPositionMs >= duration) {
+        if (duration > 0 && startPositionMs >= duration) {
             return new PreviewStart(0L, true, position, duration, match.match().matchMode(), "progress_at_end");
         }
-        return new PreviewStart(startPositionMs, true, position, duration, match.match().matchMode(), "");
+        return new PreviewStart(startPositionMs, true, position, duration, match.match().matchMode(),
+                invalidProgress ? "opening_only" : "");
     }
 
     private void logPreviewResume(PreviewStart previewStart) {

@@ -148,12 +148,19 @@ public class VodHistoryPolicy {
 
     public long startPositionMs(History history) {
         if (history == null) return C.TIME_UNSET;
+        long opening = history.getOpening();
         if (!history.canSave()) {
             resetProgress(history, null, null, "none", "invalid_history");
-            DetailLog.progressRestore(history, C.TIME_UNSET, "invalid_history");
-            return C.TIME_UNSET;
+            // β4 的 canSave 早退本意是「进度不可信就别续播」，但片头时间是用户设置、与进度有效性无关：
+            // 选新集／换线路／首次进入都会经 updateEpisode→resetProgress 把 position／duration 打成 TIME_UNSET，
+            // 若在此一并丢弃 opening，播放器就从 0 起播 ⇒ 片头永不跳过（片尾走 onTimeChanged，不受本方法影响，故表现正常）。
+            // opening 未设置时是 C.TIME_UNSET（负数）而非 0，所以判据是 > 0，与"设了片头"等价。
+            boolean useOpening = opening > 0;
+            DetailLog.progressRestore(history, useOpening ? opening : C.TIME_UNSET,
+                    useOpening ? "opening_only" : "invalid_history");
+            return useOpening ? opening : C.TIME_UNSET;
         }
-        long startPosition = Math.max(history.getOpening(), history.getPosition());
+        long startPosition = Math.max(opening, history.getPosition());
         DetailLog.progressRestore(history, startPosition, "history_position");
         return startPosition;
     }
