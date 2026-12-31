@@ -12,12 +12,14 @@
          再叠加已做的两处行内 paddingTop 归零，点播分类行/直播分组行的墨迹顶与导航墨迹底空档＝28px（改前 68/64px）。
          不取 44dp（容器仅剩 88px 而胶囊墨迹占 66px，T-188-a「三件套中心差 ≤8px」风险高）。
          两值必须等量同改：只改 nav_bar_min_height 会让内容压住导航，只改 content_top_inset 会留新空白。 -->
-    <dimen name="content_top_inset">52dp</dimen>
-    <dimen name="nav_bar_min_height">52dp</dimen>
+    <!-- R72（手测⑧）52→44dp；R74（刘先生「再窄 20% 左右」）44→35dp（44×0.8＝35.2 取整）——
+         两值必须等量同改（见上注）。 -->
+    <dimen name="content_top_inset">35dp</dimen>
+    <dimen name="nav_bar_min_height">35dp</dimen>
     <!-- Round 38 / R1（刘先生真机实测「LOGO 与时间整体上移贴边，目标可见上边距 4–8dp」）：
          常驻层 navStatic 由垂直居中（(64-32)/2=16dp 上边距）改为顶对齐 + 本 paddingTop。
          取 6dp（要求区间中值）；改动只影响 LOGO/时间两层视觉的常驻层，不改行高与内容避让。 -->
-    <dimen name="nav_static_padding_top">6dp</dimen>
+    <dimen name="nav_static_padding_top">2dp</dimen>   <!-- R74（手测⑦）：6→4dp；R76（手测⑤）：4→2dp＝LOGO/时钟再贴顶 4px（不贴边） -->
     <!-- β13 / T-226（A 裁定方案 A）：设置页文字以**顶部导航胶囊 14sp** 为基准（导航那个 14sp 在
          view_top_nav.xml:55/73/91/109/127 是就地硬编码，仓库里没有可引用的 dimen ⇒ 本档只给设置页用，
          **不动导航、不动 @style/Control（播放浮层 14sp、约 40 处引用）、不动页标题「设置」24sp**。
@@ -59,14 +61,45 @@
     <dimen name="detail_btn_pill_height">40dp</dimen>
     <dimen name="detail_btn_circle">40dp</dimen>
     <dimen name="detail_btn_icon">16dp</dimen>
+    <!-- R30 / 2.2.0-beta8（刘先生「播放三角调大到与收藏/换源同视觉量级」）：仅详情页播放胶囊图标用
+         R31 改 24dp＝48px＋换满视口 path 专用件 ic_detail_play（ic_widget_play path 仅占 11/24×14/24＝放大不显大的根因）；
+         三角实测≈38×40px ≥ 收藏星/漏斗同量级；detail_btn_icon 16dp 其余调用点不变。 -->
+    <dimen name="detail_play_icon">24dp</dimen>
+    <!-- R31 / 2.2.0-beta9（刘先生「换源容器完整可见且底部留 ~16dp 余量」）：展开后自动下滚的目标底边余量。 -->
+    <dimen name="detail_source_scroll_gap">16dp</dimen>
+    <!-- R37 / 问题①（刘先生「关换源后空出很多」）：展开态 ScrollView 底部可滚余量（收起后由代码归 0，
+         关闭态不再被静态 padding 放大可滚域）。 -->
+    <dimen name="detail_source_scroll_pad">32dp</dimen>
+    <!-- R31 追加：nameLogo 上限入 dimens（布局与 Glide override 单一真源；576×96dp＝1152×192px，
+         /original 大图按此框降采样解码，显示仍可命中上限）。 -->
+    <dimen name="detail_logo_max_width">576dp</dimen>
+    <dimen name="detail_logo_max_height">96dp</dimen>
     <dimen name="detail_text_pill">16sp</dimen>
-    <dimen name="detail_source_card_height">44dp</dimen>
-    <dimen name="detail_chip_height">22dp</dimen>
+    <!-- R39-B（TV 计划 §2.1.3 释放空间加大三容器，B 初值待 A/刘先生确认）：44→48dp＝源卡 88→96px，
+         换源展开 wrap 同步长高，「滚后底 1048」结算账不随高度变（delta≡可滚上限−64px 恒差，r39-budget-probe 入账）。 -->
+    <dimen name="detail_source_card_height">48dp</dimen>
+    <!-- R39-B：线路 chip 22→26dp（44→52px），与容器 mt 4→8dp、pv 2→6dp 同批。 -->
+    <!-- R43-A2：元数据文字段上限＝240dp(480px)——meta 去 weight=1 后行内最坏预算
+         score~200＋★~90＋type~240＋meta≤480＋入口~180＋4×12dp 间隙 48 ＝1238px ≤1304px 右界（不越界、
+         超长走既有 ellipsize）；入口紧跟元数据文字整体左移。 -->
+    <!-- R93（追加）：240→380dp＝完整元信息（双徽标＋年/区/型/集数/时长）约 10 中文字免截断；
+         行左 128＋760＝888，行尾 metaMore 后仍＜内容右界 1304 与 metaRow 容器 1200（链针锁账）。 -->
+    <dimen name="detail_meta_max_width">380dp</dimen>
+    <dimen name="detail_chip_height">26dp</dimen>
     <dimen name="detail_text_chip">13sp</dimen>
-    <dimen name="detail_episode_height">22dp</dimen>
+    <!-- R39-B：选集卡 22→28dp（44→56px），同批加大；行盒仍单行 marquee、卡宽自适应不动。 -->
+    <dimen name="detail_episode_height">28dp</dimen>
     <dimen name="detail_text_episode">12sp</dimen>
     <!-- T-317 判据「选项比标题小一号」在放大后必须继续成立：chip 13sp／选集 12sp ⇒ 标题取 14sp。
          原 13sp 在 activity_detail.xml:322/:356 是就地硬编码（main 无可引用的 dimen），故新建本 token。 -->
     <dimen name="detail_text_row_title">14sp</dimen>
+
+    <!-- R47（TV 3.0.0-beta5 首页轮播 v4 定案）：三图走马灯尺寸——v4 示意（1600 画布）×1.2 折到 1080p（1920×1080，
+         2x 密度）：通栏容器 560→672px=**336dp**；中心图 640×360→**384×216dp**（768×432px，16:9）；
+         侧图 −25%＝480×270→**288×162dp**，中心横偏 ±360→**±216dp**；三图带顶距容器顶 8dp（16px）；
+         圆点 6dp、间距 4dp、右下内缩 6dp；圆角 7dp（13px）。焦点/自动轮播参数为代码常量（280/5000/12000/800ms）。 -->
+    <dimen name="home_hero_height">321dp</dimen>   <!-- R66（手测⑧）600px→R84（③）612px＝306dp→R89（β24·R5）642px＝321dp（轮播区明显增大，净增高 30px＞首行净下移 28px，差值由行距收拢抵消）；新首屏账（density 2）：642＋10(vspacing 5dp)＋44(标题)＋12(row 内隙)＋364(海报310+片名54)＝1072≤1072 ⇒第一排片名底距屏底 8px ∈8–12；第二排顶＝1072＋10＝1082＞1080 ⇒轮播=历史时露头 0px；带/meta 顶 302 与两行 meta（R7）底 ≈370＜strip 卡顶（642-8-183≈451）不重叠 -->
+    <dimen name="home_hero_wide_w">720dp</dimen>   <!-- R66（手测②）：大图 1440px＝2.4:1 右靠（屏 x480..1920）；旧通栏 1824 口径退役 -->
+    <dimen name="home_hero_info_w">328dp</dimen>   <!-- R62：左侧文案区宽 656px＝内容宽 36%（v10 ≤36% 上限） -->
 
 </resources>

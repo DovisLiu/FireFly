@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 3.0.0-beta1 / R39-B（TV 计划 §2.1.3）：演员圆形头像占位底（无头像＝首字圆）。
+     与 Glide circleCrop 后的真实头像同尺寸同心叠放；焦点态由整卡背景 selector_detail_pill 承担，
+     本件恒态纯色椭圆（深底 on_dark 家族，日夜一致）。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="@color/on_dark_focus_bg" />
+</shape>

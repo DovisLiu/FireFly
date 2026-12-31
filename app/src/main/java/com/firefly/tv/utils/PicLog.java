@@ -60,29 +60,23 @@ public final class PicLog {
         Log.d(TAG, "pic fetch fail host=" + host(apiUrl) + " len=" + idsLen + " err=" + err);
     }
 
-    /**
-     * 图片黑名单状态变化。
-     *
-     * @param action   {@code add}=一次加载失败被记 / {@code retry}=窗口到期放行一次 /
-     *                 {@code hit}=窗口内被拦（不发请求，这就是"到期前零请求"的证据；同一 URL 一个窗口内只打一次，免刷屏）
-     * @param windowMs 本次记录的窗口长度（基值 10 分钟、连续失败翻倍、上限 60 分钟）
-     * @param size     当前表内条数（表上限 200 条 LRU）
-     */
-    public static void blacklist(String action, String url, long windowMs, int size) {
-        Log.d(TAG, "pic blacklist action=" + action + " host=" + host(url) + " window=" + windowMs + " size=" + size);
-    }
+    // R103（round103-1）：blacklist 账随 URL 级黑名单机制整体退役——URL 前置拦截与
+    // 10→20→60min 递增窗删除后不再有此形态；缓存/重绑恢复观测改由 ImgUtil 注释口径＋
+    // timeout/retry 账承接（链 §57 重锚＝随改版修订非放宽）。
 
     /**
      * β61 / TV-04：坏域名表（host 级 TTL）的每一次状态变化。<b>四态缺一不可</b>——
      * 真机看到「没有 pic host bad」时分不清「从没失败过」与「失败了但表没生效」，β83 那一整轮就是被这个坑住的。
      * <p>
-     * {@code mark}＝一次连接层失败把该域名记坏 60 分钟；
+     * R103（round103-1）改版：{@code mark}＝一次连接层失败把该域名记坏 **60 秒纯内存短窗**
+     * （原 60 分钟＋SP 持久随 warmBadHosts 退役删除；只影响首发域名选择，不参与显示优先级、
+     * 不拦 Glide 内存/磁盘缓存）；
      * {@code use}＝入口发现原始域名在表里 ⇒ 首发直接改写走镜像（这条就是"不再白等"的正面证据）；
      * {@code expire}＝窗口到期、该条目被清除 ⇒ 之后允许再试一次原域名（豆瓣修好了能自动恢复）；
      * {@code fallback-all}＝池里候选全在表里 ⇒ 退回原始 url 正常发一次（宁可慢一次，不能不出图）。
      * <p>
-     * 脱敏照旧：只打 host（域名本身），不带路径与宏尾巴；{@code size}＝<b>当刻</b>表内条目数，
-     * 与 {@code pic blacklist} 那条同一口径（会因 expire 回落，不是累计）。
+     * 脱敏照旧：只打 host（域名本身），不带路径与宏尾巴；{@code size}＝<b>当刻</b>表内条目数
+     * （会因 expire 回落，不是累计）。
      *
      * @param action {@code mark}／{@code use}／{@code expire}／{@code fallback-all}
      * @param size   当前表内域名数
@@ -159,6 +153,19 @@ public final class PicLog {
     }
 
     /** 片名只取前 6 字（够与稳定屏那张卡对上）；放整行最后，名字带空格也不截断前面的判据。 */
+    // R103（round103-1）：earlyBlock 账整体退役——bind-0s 早块已删（r99/r100 实证「early-block＋hit」
+    // 读数掩盖「实际没发请求/彩块固化」＝误导账；规格点名删除）。
+
+    /**
+     * R89（β24·R3）：坏图最后一级「按片名海报兜底」的结构留痕。态六枚＝{@code cache}（本地已有候选直接回填）／
+     * {@code hit}（异步补查命中回填）／{@code miss}（无结果，重试窗 TTL 后可再试）／{@code off}（元数据设置为关，
+     * 不发外网＝红线自证）／{@code dead}（候选图自身加载失败，色块终态在此落）／{@code err}（发起抛错）。
+     * 脱敏：只打片名前 6 字＋态，无 URL。
+     */
+    public static void metaPoster(String name, String state) {
+        Log.d(TAG, "pic metaPoster state=" + safe(state) + " name=" + head(name));
+    }
+
     private static String head(String value) {
         if (TextUtils.isEmpty(value)) return "-";
         return value.length() <= 6 ? value : value.substring(0, 6);

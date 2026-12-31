@@ -30,6 +30,7 @@ import com.firefly.tv.setting.Setting;
 import com.firefly.tv.ui.adapter.CollectAdapter;
 import com.firefly.tv.ui.custom.NavDelegate;
 import com.firefly.tv.ui.custom.NavOverlay;
+import com.firefly.tv.ui.custom.CustomVerticalGridView;
 import com.firefly.tv.ui.base.BaseActivity;
 import com.firefly.tv.ui.fragment.CollectFragment;
 import com.firefly.tv.utils.Clock;
@@ -44,6 +45,8 @@ public class CollectActivity extends BaseActivity {
     private ActivityCollectBinding mBinding;
     private Clock mClock;
     private NavOverlay mOverlay;
+    /** R93（手测⑥）：carryUp 交焦后的 UP 抬起闸（VodActivity 同款）。 */
+    private boolean mCarryUpArmed;
     private CollectAdapter mAdapter;
     private SiteViewModel mViewModel;
     private List<Site> mSites;
@@ -96,6 +99,27 @@ public class CollectActivity extends BaseActivity {
         // 取的是 leanback 选中位，站点 tab 行/首排卡片的 position 语义与"上方还有没有可聚焦节点"无关，
         // 换用共享探针：同一次按键 DOWN→UP 焦点未变＝顶到边 → 落本页导航项（nav_search）。
         mOverlay.onKeyDown(event, getCurrentFocus());
+        // R93（手测⑥）：移植 VodActivity β9 carryUp 前置分支——旧缺口＝下翻后 header（站点 tab 行）被
+        // hideHeader GONE，任意行按 UP 都命中下方 T-219「显形并抢焦站点栏」直接跳分类栏。现先行
+        // 页内逐行交焦（仅首行 position==0 放行），到首行才让 T-219 显形站点栏；长按 repeat 不接管。
+        if (event.getAction() == android.view.KeyEvent.ACTION_DOWN
+                && event.getKeyCode() == android.view.KeyEvent.KEYCODE_DPAD_UP
+                && event.getRepeatCount() == 0) {
+            CustomVerticalGridView grid = contentGrid(getCurrentFocus());
+            if (grid != null && grid.carryUp(0)) {
+                mCarryUpArmed = true;
+                return true;
+            }
+        }
+        if (mCarryUpArmed && event.getKeyCode() == android.view.KeyEvent.KEYCODE_DPAD_UP
+                && event.getAction() == android.view.KeyEvent.ACTION_UP) {
+            mCarryUpArmed = false;   // UP 抬起一律吃掉（交焦延帧未完，同 VodActivity β9）
+            return true;
+        }
+        if (event.getAction() == android.view.KeyEvent.ACTION_DOWN
+                && event.getKeyCode() != android.view.KeyEvent.KEYCODE_DPAD_UP) {
+            mCarryUpArmed = false;   // 别键作废
+        }
         // β5 / T-219 同款（合集/搜索结果页）：`CollectFragment.java:80` 把 `R.id.result`（标题）与
         // `R.id.recycler`（站点 tab 行）注册成网格 header ⇒ 一进内容 `hideHeader()` 会把这两个视图一起 GONE，
         // 于是从结果首行再按 UP 时上方无目标 ⇒ 探针判顶边 ⇒ 直接出 nav_search（跳过站点 tab）。
@@ -127,6 +151,16 @@ public class CollectActivity extends BaseActivity {
         if (verdict == NavOverlay.UP_EAT) return true;
         if (verdict == NavOverlay.UP_REVEAL) return mOverlay.revealToPage();
         return super.dispatchKeyEvent(event);
+    }
+
+    /** R93（手测⑥）：焦点当前所在内容网格（fragment_type 复用件＝CustomVerticalGridView）；不在网格＝null。 */
+    private CustomVerticalGridView contentGrid(View view) {
+        while (view != null) {
+            if (view instanceof CustomVerticalGridView grid) return grid;
+            if (!(view.getParent() instanceof View parent)) return null;
+            view = parent;
+        }
+        return null;
     }
 
     /** β5 / T-219：只用于日志的视图名（取不到返回 none/noid，不参与任何判定）。 */

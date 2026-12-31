@@ -38,6 +38,15 @@
     <string name="detail_desc_more">點擊查看全文</string>
     <string name="detail_director">導演：</string>
     <string name="detail_actor">演員：</string>
+    <!-- 3.0.0-beta1 / R39-B（TV 计划 §2.1.3）：元数据行「影片介绍>>」入口与影片介绍弹窗新增键 -->
+    <string name="detail_meta_more">影片介紹&gt;&gt;</string>
+    <string name="detail_douban_rating">豆瓣 %1$s</string>
+    <string name="detail_dialog_cast">演員表</string>
+    <string name="detail_dialog_director">導演</string>
+    <string name="detail_dialog_overview">影片介紹</string>
+    <string name="detail_cast_as">飾 %1$s</string>
+    <string name="detail_person_loading">正在載入人物簡介…</string>
+    <string name="detail_episode_total">共 %1$d 集</string>
 
     <!-- T-191-c（Round 40）：直播選單「反轉/跨類/換源」點擊即生效後的 Toast 反饋文案 -->
     <string name="live_invert_on">換台方向已反轉</string>
@@ -45,5 +54,35 @@
     <string name="live_across_on">已允許跨分類換台</string>
     <string name="live_across_off">已關閉跨分類換台</string>
     <string name="live_line_only">該頻道只有一條線路</string>
+
+    <!-- R47＋R78（§4）：首頁輪播三選項＝關/推薦/歷史，默認推薦 -->
+    <string name="setting_home_hero">首頁輪播</string>
+    <string name="home_hero_mode_off">關</string>
+    <string name="home_hero_mode_recommend">推薦</string>
+    <string name="home_hero_mode_history">歷史</string>
+    <string name="nav_keep">收藏</string>   <!-- R78（§2）：頂導第 5 項 -->
+
+    <!-- R66（手测⑦）：首页轮播改单选弹窗（关/历史/收藏，与图片尺寸同款交互） -->
+    <string-array name="select_home_hero">
+        <item>@string/home_hero_mode_off</item>
+        <item>@string/home_hero_mode_recommend</item>
+        <item>@string/home_hero_mode_history</item>
+    </string-array>
+    <!-- R72（手测⑨-2）：右上角時鐘顯示開關（開/關，默認開；關＝全站時鐘隱藏但佈局不塌） -->
+    <string name="setting_clock">時間顯示</string>
+    <string-array name="select_clock">
+        <item>@string/setting_on</item>
+        <item>@string/setting_off</item>
+    </string-array>
+    <string name="home_hero_locked">橫版海報已關閉</string>
+    <!-- R89（β24·R8）：緩衝海報頁提示文案（6 點循環動畫在代碼側拼追加） -->
+    <string name="video_loading">正在載入中</string>
+    <!-- R89（β24·R7）：元信息統一口徑文案（輪播兩行/詳情一行/彈窗同串） -->
+    <string name="meta_eps_last_total">%1$d/%2$d集</string>
+    <string name="meta_eps_last">%d集</string>
+    <string name="meta_eps_completed">已完結</string>
+    <string name="meta_eps_all">全%d集</string>
+    <string name="meta_now_ep">第%d集</string>
+    <string name="meta_runtime">%d分鐘</string>
 
 </resources>

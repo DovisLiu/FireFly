@@ -36,9 +36,11 @@
             android:layout_gravity="bottom"
             android:visibility="gone" />
 
-        <include
-            android:id="@+id/progress"
-            layout="@layout/view_progress"
+        <!-- R122（round122-项②）：直播播放页等待层＝品牌动画单层（纯黑底＋屏宽 25% 透明横版 LOGO＋
+             「正在加载中」6 点半角轮转，BrandWaitView 既有实现整页复用＝选台页同件）；旧 view_progress
+             include（圆转圈＋网速条）整退＝共用 view_progress.xml 零触（VideoActivity/Cast 沿保）。 -->
+        <com.firefly.tv.ui.custom.BrandWaitView
+            android:id="@+id/brandWait"
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 

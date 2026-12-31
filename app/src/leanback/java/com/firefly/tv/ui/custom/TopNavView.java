@@ -13,7 +13,7 @@ import com.firefly.tv.utils.ResUtil;
 
 /**
  * TV 2.0 顶部胶囊导航（tv-2.0-ui-spec.md §2.1 定稿，固定 6 项）：
- * 搜索(图标) / 首页 / 点播 / 直播 / 片源 / 设置。
+ * 搜索(图标) / 首页 / 点播 / 直播 / 收藏 / 设置。（R78 §2：第 5 项片源→收藏＝进 KeepActivity）
  * 源分类（电影/剧集/动漫/综艺等）属点播页二级菜单，源返回什么就列什么，不占一级导航。
  * 规格见 tv-2.0-ui-spec.md §2.1：一条整体胶囊容器；当前页高亮胶囊反色字；
  * 仓库切换由左上 LOGO 承载（不占导航）。
@@ -29,7 +29,7 @@ public class TopNavView extends LinearLayoutCompat {
 
         void onNavLive();
 
-        void onNavSource();
+        void onNavKeep();   // R78（§2）：原 onNavSource 弹片源窗——随首页收藏容器退役改收藏入口
 
         void onNavSetting();
 
@@ -63,7 +63,7 @@ public class TopNavView extends LinearLayoutCompat {
         bind(binding.navHome, () -> { if (listener != null) listener.onNavHome(); }, R.id.nav_home);
         bind(binding.navVod, () -> { if (listener != null) listener.onNavVod(); }, R.id.nav_vod);
         bind(binding.navLive, () -> { if (listener != null) listener.onNavLive(); }, R.id.nav_live);
-        bind(binding.navSource, () -> { if (listener != null) listener.onNavSource(); }, R.id.nav_source);
+        bind(binding.navKeep, () -> { if (listener != null) listener.onNavKeep(); }, R.id.nav_keep);
         bind(binding.navSetting, () -> { if (listener != null) listener.onNavSetting(); }, R.id.nav_setting);
     }
 
@@ -89,7 +89,7 @@ public class TopNavView extends LinearLayoutCompat {
         if (id == R.id.nav_search) return binding.navSearch;
         if (id == R.id.nav_vod) return binding.navVod;
         if (id == R.id.nav_live) return binding.navLive;
-        if (id == R.id.nav_source) return binding.navSource;
+        if (id == R.id.nav_keep) return binding.navKeep;
         if (id == R.id.nav_setting) return binding.navSetting;
         return binding.navHome;
     }
@@ -103,7 +103,7 @@ public class TopNavView extends LinearLayoutCompat {
     public boolean isNavItem(View v) {
         if (v == null) return false;
         return v == binding.navSearch || v == binding.navHome || v == binding.navVod
-                || v == binding.navLive || v == binding.navSource || v == binding.navSetting;
+                || v == binding.navLive || v == binding.navKeep || v == binding.navSetting;
     }
 
     /** 呼出后焦点落位（浮层 reveal 用） */
@@ -123,14 +123,14 @@ public class TopNavView extends LinearLayoutCompat {
 
     /** 当前页高亮（selected 态 = 高亮胶囊反色字） */
     public void setCurrent(int id) {
-        for (View v : new View[]{binding.navSearch, binding.navHome, binding.navVod, binding.navLive, binding.navSource, binding.navSetting}) {
+        for (View v : new View[]{binding.navSearch, binding.navHome, binding.navVod, binding.navLive, binding.navKeep, binding.navSetting}) {
             v.setSelected(false);
         }
         View target = null;
         if (id == R.id.nav_home) target = binding.navHome;
         else if (id == R.id.nav_vod) target = binding.navVod;
         else if (id == R.id.nav_live) target = binding.navLive;
-        else if (id == R.id.nav_source) target = binding.navSource;
+        else if (id == R.id.nav_keep) target = binding.navKeep;
         else if (id == R.id.nav_setting) target = binding.navSetting;
         if (target != null) target.setSelected(true);
     }

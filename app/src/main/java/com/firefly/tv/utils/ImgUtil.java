@@ -27,12 +27,12 @@ import com.firefly.tv.App;
 import com.firefly.tv.R;
 import com.firefly.tv.api.config.VodConfig;
 import com.firefly.tv.impl.CustomTarget;
+import com.firefly.tv.setting.Setting;
 import com.github.catvod.utils.Json;
-import com.github.catvod.utils.Prefers;
-import com.google.gson.reflect.TypeToken;
+
 import com.google.common.net.HttpHeaders;
 
-import java.lang.reflect.Type;
+
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
@@ -46,24 +46,12 @@ import jahirfiquitiva.libs.textdrawable.TextDrawable;
 
 public class ImgUtil {
 
-    /**
-     * β51 / TV-04：失败图片黑名单由"永久 Set"改为**带窗口的退避表**（原实现在 114 台真机上表现为
-     * "一次瞬断／403 ⇒ 这台设备这次进程内该条永远出色块，只有杀进程才恢复"）。
-     * <p>
-     * 三条设计约束（A 批的口径，逐字对账）：
-     * ①<b>到期前零请求</b>——判据仍是"命中就不发 Glide 请求"（{@link #blocked}），TTL 只决定"何时允许再试一次"，
-     * <b>不引入定时器、线程或后台轮询</b>；
-     * ②重试只由<b>该卡被绑定</b>这一自然事件触发，没人看首页就不会重试；
-     * ③窗口<b>基值 10 分钟、同一 URL 连续失败翻倍、上限 60 分钟、成功一次立即整条删除</b>
-     * ⇒ 真下线的图稳态成本＝每小时最多一次请求，而不是 beta77 以前的"永久拉黑"，也不是"每次进首页都慢一遍"。
-     * <p>
-     * 表上限 {@value #PIC_FAIL_MAX_ENTRIES} 条 LRU（accessOrder）——原 {@code HashSet} <b>完全无上限</b>，
-     * 长时间挂机＋搜索会一直涨。value 存**下次可重试的时刻**而不是首次失败时刻，读路径只需一次比较；
-     * 翻倍在 {@link #rememberFail} 里于写入时算完，判读端零算术。
-     */
-    private static final long PIC_FAIL_WINDOW_MS = TimeUnit.MINUTES.toMillis(10);
-    private static final long PIC_FAIL_WINDOW_MAX_MS = TimeUnit.MINUTES.toMillis(60);
-    private static final int PIC_FAIL_MAX_ENTRIES = 200;
+    // R103（round103-1，规格 §二.1＝随规则重定换代）：β51/β84 的「URL 失败黑名单（blocked 前置拦截
+    // ＋10→20→60min 递增窗）」**整体退役删除**——r99 真机实证其对「瞬时全网挂起」判罚过重：六 host 同挂
+    // ⇒ 整屏色块固化 20 分钟，重进/网络恢复都不发请求（黑名单是进程内存态，跨 Activity 重建存活）。
+    // 新优先级链＝已有图保留 → Glide 内存/磁盘缓存（Glide 对同 model 并发请求自动 dedupe 引擎级单飞，
+    // 任何 app 侧状态都不拦截）→ 未命中才网络（每卡每 bind 主 1＋绕行有界）→ 镜像/proxyBypass/secondHop
+    // → metaPosterFallback → 最后才是首字母彩色字块。风暴成本上界＝每 bind 一笔有界请求（无后台轮询）。
 
 
     /**
@@ -80,6 +68,88 @@ public class ImgUtil {
     private static final String PIC_DOUBANIO_SUFFIX = ".doubanio.com";
 
     /**
+     * R89（β24·R2）：图床不可达切换**通用化**——「host → 候选镜像域名」通用表。豆瓣池逐字保留为其中
+     * 一条映射（{@link #PIC_MIRROR_HOSTS} 仍是豆瓣候选单源，判据与顺序不动）；将来任何图床要接入
+     * 切换，只在这张表加一行，镜像/坏域名/入口改写逻辑零改（表结构即扩展点）。
+     * 候选域行为不变（仍代理绕行/占位既有链）；有候选域沿用 β61 全部口径（连接层才记坏／TTL 持久化／
+     * 不翻倍／池全坏 fallback-all）。
+     */
+    private static final Map<String, String[]> PIC_HOST_MIRRORS = new HashMap<>();
+
+    static {
+        // 豆瓣池＝本表第一条映射（逐字保留）：img0~9 全域 → 同池互备，候选顺序单源仍是 PIC_MIRROR_HOSTS。
+        // 将来任何非豆瓣图床要接入切换，在这里加一行 host→候选数组 即可，镜像/坏域名/入口改写逻辑零改。
+        for (int i = 0; i <= 9; i++) PIC_HOST_MIRRORS.put("img" + i + PIC_DOUBANIO_SUFFIX, PIC_MIRROR_HOSTS);
+    }
+
+    /**
+     * R89（β24·R2）：本机回环/私有地址（内置 9978 图代理＝127.0.0.1 是最大用户）**永不记坏、不参与候选**
+     * ——代理 host 记坏会让全站图入口改写集体落空；这些域也从不进候选表（无镜像语义）。
+     * 只列实际会出现的字面量＋三段私有网前缀，不造通用网段判定（提前设计，A 口径）。
+     */
+    private static boolean isPrivateHost(@Nullable String host) {
+        if (host == null) return false;
+        if (host.equals("127.0.0.1") || host.equals("localhost") || host.equals("::1")) return true;
+        if (host.startsWith("127.") || host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("0.0.0.0")) return true;
+        if (host.startsWith("172.")) {
+            int dot = host.indexOf('.', 4);
+            int second = dot < 0 ? -1 : parseIntSafe(host.substring(4, dot));
+            if (second >= 16 && second <= 31) return true;
+        }
+        return false;
+    }
+
+    /** R89（β24·R2）：该 host 是否有候选镜像可切（有候选才有「记坏/改写/绕行」资格）。 */
+    @Nullable
+    private static String[] mirrorCandidates(@Nullable String host) {
+        if (host == null || isPrivateHost(host)) return null;
+        return PIC_HOST_MIRRORS.get(host);
+    }
+
+    /** R89（β24·R2）：私有网段 172.16–31 的第二段取数——非数字一律按「不私有」处理（判据宁松勿误杀正常域）。 */
+    private static int parseIntSafe(String value) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /**
+     * R91（β24 返修·r90 R3）：**挂起图请求的有界超时收敛**。
+     * 现场（C round90 小城良方黑卡）：9978 dnsPic 代理挂起＝Glide 既不 success 也不 fail（无状态码
+     * 无异常回调），β59 的失败收敛双入口被整体绕过——连首字母色块都不落（色块在 onLoadFailed 里设）。
+     * 修：每笔在飞请求 postDelayed 一次性看门狗（同队列消息，非线程非轮询；到点仍无回调＝与失败
+     * 收敛同路：色块＋候选/绕行/海报兜底；真实回调先到则互相作废＝幂等）。7s 取值＝大于正常
+     * OkHttp 读超时触发窗口、小于用户可感知耐心；终态两路都 removeCallbacks＝不留悬挂消息。
+     */
+    private static final long PIC_TIMEOUT_MS = 7000L;
+
+    /** R91：一笔请求的收敛控制（done＝success/fail/timeout 任一路已消费；wd＝待发看门狗）。 */
+    private static final class PicCtl {
+        boolean done;
+        Runnable wd;
+    }
+
+    /**
+     * R89（β24·R3）→R103（规则重定）：海报兜底片名闸从「每片名进程内一次」改为 **TTL 表**——
+     * 同名片同 10 分钟窗内只发一次兜底（防风暴语义不变），**到期后可重试**（r99/r100 实证旧「进程内
+     * 一次」＝瞬时全挂后即便网络恢复、重进重绑也永不再试＝色块固化同族缺口）；LRU 200 上限沿旧。
+     */
+    private static final long PIC_POSTER_RETRY_MS = TimeUnit.MINUTES.toMillis(10);
+    private static final Map<String, Long> posterTried = Collections.synchronizedMap(new LinkedHashMap<String, Long>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+            return size() > 200;
+        }
+    });
+
+    /**
+     * R103（round103-1 规则重定）：本表从「60 分钟＋SP 持久」收敛为 **60 秒进程内短软退避**——
+     * r99 实证长窗＋持久表在瞬时全网挂起下把整屏图拖进小时级镜像绕行/固化；短窗只服务一个目的＝
+     * 「刚坏的域别再反复白等握手」（β83 实测一次 15–90s），到期自动回归原始域择优。语义硬界：
+     * 本表**只影响首发域名选择，不参与显示优先级、不拦截 Glide 缓存、不落盘、跨前台/重启自然清零**。
+     * <p>
      * β61 / TV-04（A 的需求原文：「把坏 host 记住，下次直接走镜像，不再白等」）：**坏域名表**。
      * <p>
      * 为什么非加不可（是实测出来的成本，不是设想）：β51/β84 的 {@code failed} 表按**图片 URL** 记，而坏的是**域名**——
@@ -91,48 +161,18 @@ public class ImgUtil {
      * ①<b>只认连接层失败</b>——{@link SSLException}／{@link ConnectException}／{@link SocketTimeoutException}／
      *   {@link UnknownHostException} 才计入；{@link HttpException}（能拿到状态码＝连上了）<b>一律不算</b>，
      *   否则一个偶发 404/403 会把好域名拉黑一小时；
-     * ②<b>host 级、不拦请求</b>——{@code failed} 决定"这条图还要不要再发"（命中就落色块），本表只决定"首发用哪个域名"
-     *   （命中就换镜像照发）；单张图重试成功<b>不删</b>本表记录（图救回来 ≠ 域名好了），清除只由 TTL 到期发生；
+     * ②<b>host 级、不拦请求</b>——R103 换代后本表只决定"首发用哪个域名"（命中就换镜像照发），
+     *   不再有任何 URL 级拦截表；单张图重试成功<b>不删</b>本表记录（图救回来 ≠ 域名好了），清除只由 TTL 到期发生；
      *   也<b>不翻倍</b>（翻倍对域名没有意义，只会把豆瓣恢复后的回归推得更慢）；
      * ③<b>池内全坏必须兜底</b>——退回原始 url 正常发一次：宁可慢一次，不能一张都不出（{@code action=fallback-all}）。
      * <p>
-     * 线程与 IO（照实写，不当作已验证的更强保证）：内存表是权威，渲染路径（{@link #load} 的绑定）<b>只读内存、不碰磁盘</b>；
-     * 冷启动那次 SP 读由 {@link #warmBadHosts()} 走 {@code Task.execute} 在后台做（{@code App.onCreate} 里调）。
-     * 预热没赶上的头一两次就按"域名不坏"处理 ⇒
-     * 代价是多等一次，换掉首帧磁盘 IO。写侧 {@code Prefers.put} 内部是 {@code apply()}（catvod/Prefers.java:78-90），
-     * 主线程调用不产生磁盘等待。
+     * 线程与 IO（R103 换代）：纯内存表（LRU 无上限风险沿用 β61 评估：池只有个位数域），渲染路径
+     * （{@link #load} 的绑定）只读内存、不碰磁盘；无预热无回写（{@code App.onCreate} 的 warm 调用同删）。
      */
-    private static final long PIC_HOST_BAD_MS = TimeUnit.MINUTES.toMillis(60);
-    private static final String PIC_HOST_BAD_KEY = "pic_bad_hosts";
+    private static final long PIC_HOST_BAD_MS = TimeUnit.SECONDS.toMillis(60);   // R103：60min→60s（只用于连接层换域＝规格允许 ≤30–60s 档）
     private static final Map<String, Long> badHost = Collections.synchronizedMap(new LinkedHashMap<String, Long>(8, 0.75f, false));
-    private static volatile boolean badHostLoaded = false;
 
-    private static final Map<String, PicFail> failed = Collections.synchronizedMap(new LinkedHashMap<String, PicFail>(64, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, PicFail> eldest) {
-            return size() > PIC_FAIL_MAX_ENTRIES;
-        }
-    });
-
-    /**
-     * β51 / TV-04：一条失败记录。{@code nextAt}＝下次允许重试的时刻；{@code windowMs}＝本次窗口长度（翻倍用）；
-     * {@code hitLogged}＝本窗口内"拦下"那行日志是否已打过（一次窗口内可能绑定很多次，不打第二行免刷屏）。
-     * <p>
-     * 线程口径（照实写，不当作已验证的更强保证）：表本身是 {@code synchronizedMap}，但**记录内字段的读写不在锁内**——
-     * 现调用方（{@code load} 的绑定与 Glide 的 {@code onLoadFailed}/{@code onResourceReady} 回调）都在主线程，
-     * 故这里没加额外同步；若将来有后台线程调 {@code blocked}，要连记录字段一起上锁。
-     */
-    private static final class PicFail {
-
-        private long nextAt;
-        private long windowMs;
-        private boolean hitLogged;
-
-        private PicFail(long nextAt, long windowMs) {
-            this.nextAt = nextAt;
-            this.windowMs = windowMs;
-        }
-    }
+    // R103：failed 黑名单表＋PicFail 记录类整体退役（blocked/rememberFail 同删）——见文件头注释。
 
 
     public static void logo(ImageView view) {
@@ -159,6 +199,11 @@ public class ImgUtil {
         }
     }
 
+    /** R93（手测⑤）：轮播内联 GlideLoad 超时收敛的色块占位单点（＝失败收敛同形态，非纯黑）。 */
+    public static void textBlock(String text, ImageView view) {
+        view.setImageDrawable(getTextDrawable(text, true));
+    }
+
     public static void load(String text, String url, ImageView view) {
         load(text, url, view, true);
     }
@@ -166,7 +211,23 @@ public class ImgUtil {
     public static void load(String text, String url, ImageView view, boolean vod) {
         view.setScaleType(vod ? CENTER_CROP : FIT_CENTER);
         if (!vod) view.setVisibility(TextUtils.isEmpty(url) ? View.GONE : View.VISIBLE);
-        if (TextUtils.isEmpty(url) || blocked(url)) view.setImageDrawable(getTextDrawable(text, vod));
+        // R103（round103-1 规则重定）：空 URL＝无图源可试＝终态直落色块；非空＝直接进 Glide——
+        // 旧 blocked(url) 前置拦截与 R97 bind-0s 早块**双双退役**（前者＝r99 色块固化根因、后者＝
+        // 彩块覆盖已有/已缓存真图＋earlyBlock 误导读数，规格 §二.1 点名删除）。Glide 自身
+        // 内存→磁盘→网络顺序＝「缓存优先、命中 0 网络」链本体；同 model 并发请求 Glide 引擎级
+        // dedupe＝规格「同 URL 单飞」无需自建表。view tag＝本 bind 的 url＝代际闸沿 β59。
+        // R105（round105-A1 P0）：删除态 notify 重绑＝同 URL 且视图已持真图时**幂等跳过**——不再
+        // 重发 Glide 请求、不再重挂 7s 狗。根因链：长按入删除态→setDelete notify→可见卡全量
+        // 重绑→同 URL 再 load→低端机磁盘解码排队>7s→看门狗批量误判→找回链终态落彩块
+        // ＝「删除态停留一会海报变色块」（刘先生实测）。判据仅认「同 tag(url)＋BitmapDrawable
+        // 活图」＝色块/空图/动图/换片一律照常重发，round103 色块面（首绑超时→找回→末级彩块）
+        // 零回退；onUnbind 已 clear＝回收卡 drawable 为空＝正常装载不受影响。
+        if (!TextUtils.isEmpty(url) && url.equals(view.getTag())
+                && view.getDrawable() instanceof android.graphics.drawable.BitmapDrawable
+                && !((android.graphics.drawable.BitmapDrawable) view.getDrawable()).getBitmap().isRecycled()) {
+            return;
+        }
+        if (TextUtils.isEmpty(url)) view.setImageDrawable(getTextDrawable(text, vod));
         else try {
             // β59：把本次绑定的原始 url 挂在 view 的默认 tag 槽上，供失败回调判断「这张 view 还是不是我」。
             // Glide 自己用的是 keyed tag（包内 id/glide_custom_view_target_tag），实测 target 类不碰默认槽；
@@ -175,7 +236,19 @@ public class ImgUtil {
             // ⚠ 退避表与 tag 的键**仍是原始 url**（fired 只用于"实际发出去的是哪条"），β51/β84 的"表只认原始 url"口径不破。
             String fired = preferGoodHost(url);
             view.setTag(url);
-            RequestBuilder<Drawable> builder = Glide.with(view).load(getUrl(fired)).listener(getListener(text, url, fired, view, vod));
+            final PicCtl ctl = new PicCtl();
+            ctl.wd = () -> {
+                if (ctl.done) return;
+                if (!url.equals(view.getTag())) return;        // 已换绑＝本笔作废（新绑自带新狗）
+                ctl.done = true;
+                // R91：挂起 7s 无回调＝与失败收敛同路（e 缺省＝imgFail err=no-exception 形态可辨）。
+                // R103（规则重定）：超时**不再记任何黑名单/持久表**（err=no-exception 不得永久化），
+                // 也不再先落色块——仅作本次挂起的逃逸，走「先找真图」找回链（镜像/绕行/海报→末级彩块）。
+                PicLog.imgFail(url, text, null, true);
+                convergeFail(text, url, fired, view, vod, null);
+            };
+            view.postDelayed(ctl.wd, PIC_TIMEOUT_MS);
+            RequestBuilder<Drawable> builder = Glide.with(view).load(getUrl(fired)).listener(getListener(text, url, fired, view, vod, ctl));
             if (vod) builder.centerCrop().into(view);
             else builder.fitCenter().into(view);
         } catch (Throwable e) {
@@ -208,79 +281,12 @@ public class ImgUtil {
         return builder.buildRoundRect(text, ColorGenerator.get400(text), ResUtil.dp2px(4));
     }
 
-    /**
-     * β51 / TV-04：该图片当前是否应当**不发请求**、直接落首字母色块。
-     * <p>
-     * 三种出口都留痕且各有判据：无记录（从未失败）→ 静默放行；窗口内 → 打一次 {@code hit}（这就是"到期前零请求"的证据）；
-     * 窗口到期 → 打一次 {@code retry} 并把本次窗口按原长推后（真失败时由 {@link #rememberFail} 翻倍，真成功则整条删除）。
-     * <p>
-     * 只读一次 {@code System.currentTimeMillis()} 比较，不遍历、不算术、不加锁外的状态。
-     */
-    private static boolean blocked(String url) {
-        PicFail fail = failed.get(url);
-        if (fail == null) return false;
-        long now = System.currentTimeMillis();
-        if (now < fail.nextAt) {
-            if (!fail.hitLogged) {
-                fail.hitLogged = true;
-                PicLog.blacklist("hit", url, fail.windowMs, failed.size());
-            }
-            return true;
-        }
-        fail.nextAt = now + fail.windowMs;
-        fail.hitLogged = false;
-        PicLog.blacklist("retry", url, fail.windowMs, failed.size());
-        return false;
-    }
-
-    /**
-     * β51 / TV-04：一次加载失败入表。首次记 10 分钟；已有记录说明上一次到期后仍失败 ⇒ <b>翻倍</b>，上限 60 分钟。
-     */
-    private static void rememberFail(String url) {
-        PicFail old = failed.get(url);
-        long window = old == null ? PIC_FAIL_WINDOW_MS : Math.min(old.windowMs * 2, PIC_FAIL_WINDOW_MAX_MS);
-        failed.put(url, new PicFail(System.currentTimeMillis() + window, window));
-        PicLog.blacklist("add", url, window, failed.size());
-    }
+    // R103：blocked()/rememberFail() 整体退役——任何失败/超时都不再拦后续 bind 的请求，
+    // 也不再有「hit＝到期前零请求」形态；PicLog.blacklist 仅历史 hostBad 族不再被本类调用。
 
 
-    /**
-     * β61：冷启动预热（后台线程调，幂等）。读盘失败只当"没有坏域名"，绝不抛上去——
-     * 这条跑在 App.onCreate 的 Task 里，抛了就是启动崩溃。
-     */
-    public static void warmBadHosts() {
-        if (badHostLoaded) return;
-        try {
-            String json = Prefers.getString(PIC_HOST_BAD_KEY);
-            if (!TextUtils.isEmpty(json)) {
-                Type type = TypeToken.getParameterized(HashMap.class, String.class, Long.class).getType();
-                Map<String, Long> map = App.gson().fromJson(json, type);
-                if (map != null) {
-                    long now = System.currentTimeMillis();
-                    for (Map.Entry<String, Long> entry : map.entrySet()) {
-                        Long until = entry.getValue();
-                        if (entry.getKey() != null && until != null && until > now) badHost.put(entry.getKey(), until);
-                    }
-                }
-            }
-        } catch (Throwable e) {
-            e.printStackTrace();
-        }
-        badHostLoaded = true;
-    }
-
-    /** β61：整表回落 SP（十来个键、一行 JSON）。快照一份再序列化，避免 Gson 遍历到并发修改。 */
-    private static void saveBadHosts() {
-        try {
-            Map<String, Long> snapshot;
-            synchronized (badHost) {
-                snapshot = new HashMap<>(badHost);
-            }
-            Prefers.put(PIC_HOST_BAD_KEY, App.gson().toJson(snapshot));
-        } catch (Throwable e) {
-            e.printStackTrace();
-        }
-    }
+    // R103：warmBadHosts/saveBadHosts 退役删除——短软退避不落盘不预热（进程内存即全部状态；
+    // App.onCreate 的预热调用点同删）。
 
     /**
      * β61：该域名此刻是否坏。<b>只读内存表</b>（渲染路径调它，绝不能在这里读盘）。
@@ -292,19 +298,19 @@ public class ImgUtil {
         if (until == null) return false;
         long now = System.currentTimeMillis();
         if (now < until) return true;
-        badHost.remove(host);
-        saveBadHosts();
+        badHost.remove(host);   // R103：短窗到期就地清（无盘可回写）
         PicLog.hostBad(host, "expire", badHost.size());
         return false;
     }
 
-    /** β61：一次连接层失败 ⇒ 该域名记坏 60 分钟（{@code action=mark}）。原始域名与镜像域名一视同仁。 */
+    /** β61：一次连接层失败 ⇒ 该域名记坏 60 分钟（{@code action=mark}）。原始域名与镜像域名一视同仁。
+     *  R89（β24·R2）：判据从「豆瓣系」泛化为「有候选镜像的 host」＝只有能被入口改写换走的域才值得记坏；
+     *  本机回环/私有地址（9978 图代理）永不记坏（isPrivateHost 闸在 mirrorCandidates 内）。 */
     private static void markBadHost(String url) {
         String host = hostOf(url);
-        if (!isDoubanioHost(host)) return;
+        if (mirrorCandidates(host) == null) return;
         badHost.put(host, System.currentTimeMillis() + PIC_HOST_BAD_MS);
-        saveBadHosts();
-        PicLog.hostBad(host, "mark", badHost.size());
+        PicLog.hostBad(host, "mark", badHost.size());   // R103：60s 短窗，仅换域
     }
 
     /**
@@ -325,11 +331,20 @@ public class ImgUtil {
         return false;
     }
 
-    /** β61：池里挑第一个「不是刚失败那个、且当前没被判坏」的域名；一个都没有返回 null（调用方负责兜底）。 */
+    /** β61：池里挑第一个「不是刚失败那个、且当前没被判坏」的域名；一个都没有返回 null（调用方负责兜底）。
+     *  R89（β24·R2）：池从豆瓣硬编码泛化为通用候选表（豆瓣池逐字仍是其中一条映射，顺序单源不变）。 */
     @Nullable
     private static String pickHost(String exclude) {
-        for (String candidate : PIC_MIRROR_HOSTS) {
-            if (!candidate.equals(exclude) && !isBadHost(candidate)) return candidate;
+        return pickHost(exclude, null);
+    }
+
+    /** R89（β24·R2）：exclude2＝再排除「上一跳已经用过」的 host（绕行直链失败后补一跳时排除直链自身域）。 */
+    @Nullable
+    private static String pickHost(String exclude, @Nullable String exclude2) {
+        String[] pool = mirrorCandidates(exclude);
+        if (pool == null) return null;
+        for (String candidate : pool) {
+            if (!candidate.equals(exclude) && !candidate.equals(exclude2) && !isBadHost(candidate)) return candidate;
         }
         return null;
     }
@@ -345,9 +360,10 @@ public class ImgUtil {
      * 域名没坏时<b>原样返回</b>——第一次仍要真撞一次才知道它坏（这是无法省掉的探测，但一次探测换 60 分钟安静）。
      * 池内全坏 ⇒ 打 {@code fallback-all} 并退回原始 url 正常发一次。
      */
-    private static String preferGoodHost(String url) {
+    public static String preferGoodHost(String url) {  // 2.2.0-B1（SRS §6.2）：仅可见性 private→public，供横版发现/缓存链复用；内部逻辑与镜像链一字未动
+        // R89（β24·R2）：豆瓣判据泛化＝「在候选表且已判坏」才改写；无候选/私有域原样返回（行为不变）。
         String host = hostOf(url);
-        if (!isDoubanioHost(host) || !isBadHost(host)) return url;
+        if (mirrorCandidates(host) == null || !isBadHost(host)) return url;
         String next = pickHost(host);
         if (next == null) {
             PicLog.hostBad(host, "fallback-all", badHost.size());
@@ -378,17 +394,11 @@ public class ImgUtil {
     }
 
     /**
-     * β59：只有 {@code img0~img9.doubanio.com} 算豆瓣图床。盒子迷那种 {@code mg.lzipic.com} 一律不进这段逻辑（A 第五节第 6 条）。
-     * <p>
-     * 判据只认<b>单个数字</b>：豆瓣现有镜像就到 img9，为不存在的域名写兼容是提前设计（A 第二节第 2 条）。
-     * 若豆瓣将来新增 {@code img10} 之类两位数标签，<b>需同步改这张判据与 {@link #PIC_MIRROR_HOSTS} 池</b>，
-     * 否则新镜像会被判成非豆瓣域名、直接落色块而不重试。
+     * β59 判据随 R89-R2 通用化退役：豆瓣 img0~9 域名规则内化为 {@link #PIC_HOST_MIRRORS} 静态注册表
+     * （豆瓣池＝表中一条映射，候选顺序单源 {@link #PIC_MIRROR_HOSTS} 逐字保留）；将来豆瓣新增 img10+
+     * 只需扩注册循环，判据统一在 {@link #mirrorCandidates}（行为与 β59 逐条一致＝判据非放宽，
+     * 仅私有/回环地址由 isPrivateHost 排除不记坏）。
      */
-    private static boolean isDoubanioHost(@Nullable String host) {
-        if (host == null || !host.endsWith(PIC_DOUBANIO_SUFFIX)) return false;
-        String label = host.substring(0, host.length() - PIC_DOUBANIO_SUFFIX.length());
-        return label.length() == 4 && label.startsWith("img") && Character.isDigit(label.charAt(3));
-    }
 
     /**
      * β59：这条失败 URL 应当换成哪个镜像域名；返回 null＝不换。
@@ -401,8 +411,9 @@ public class ImgUtil {
     private static String mirrorUrl(String origin, String fired) {
         // β61：起点从「原始 url」换成「实际发出去的那条」——入口若已改写过，重试就要再换**另一个**域名，
         // 而不是原地重试同一个（那会白等第二轮握手）。没改写过时 fired==origin，行为与 β84 逐字一致。
+        // R89（β24·R2）：豆瓣判据泛化为通用候选表（豆瓣池＝表中一条映射，逐字保留；无候选域返回 null 不变）。
         String host = hostOf(fired);
-        if (!isDoubanioHost(host)) return null;
+        if (mirrorCandidates(host) == null) return null;
         String next = pickHost(host);
         return next == null ? null : swapHost(fired, host, next);
     }
@@ -425,11 +436,9 @@ public class ImgUtil {
      *   <li><b>先入表、后重试</b>（A 已裁「接受」）：原始 url 在 {@code onLoadFailed} 里就进退避表 ⇒
      *       <b>重试这条路无论走不走得通，退避表都不会漏记</b>。β83 把入表挂在重试的失败回调上，重试没发出 ⇒
      *       豆瓣这类失败彻底不进表、每次绑定都重发一次长超时请求，那是「把原有防护弄坏了」，比「新功能没生效」严重；</li>
-     *   <li>重试<b>成功</b>＝{@code failed.remove(url)} 整条抹掉，所以那个记录只占「一次消息队列排队」那么长的窗口，
-     *       这正是「先记又删」不矛盾的原因；重试<b>仍失败</b>时 {@link #rememberFail} 再记一次 ⇒ 按 β51 的
-     *       「同一 URL 连续失败翻倍」推进到 20 分钟（一次绑定里原 host 与镜像都失败，语义上确属连续失败）。
-     *       若嫌翻倍太狠，回退代价只有删掉 {@code onLoadFailed} 里那一行 {@code rememberFail(url)}——先入表照旧成立，
-     *       只是重试失败不再把窗口推到 20 分钟；</li>
+     *   <li>R103（规则重定）：β84「先入表、后重试」整套随 URL 黑名单退役——重试成功/失败都**不再写任何
+     *       表**，「成功即清态」的语义由「本请求终态、无任何持久记录」天然满足；瞬时全挂后下一次 bind
+     *       直接重走全链（缓存命中即回正）＝r99 固化缺口的根治点；</li>
      *   <li>退避表<b>只认原始 url</b>：镜像 url 永不入表（记镜像＝把一个可用域名标成坏域名）。</li>
      * </ol>
      * runnable 里<b>再比一次 {@code view.getTag()}</b>：post 排队期间这张卡可能已被复用给别的条目，
@@ -439,7 +448,7 @@ public class ImgUtil {
      * 不循环（重试的失败回调里不再换域名）、不引入定时器／线程／后台轮询：{@code post} 只把发起挪出回调，
      * 仍在主线程的同一条消息队列里，紧随当前回调之后执行。
      */
-    private static void retryMirror(String text, String url, String mirror, ImageView view, boolean vod) {
+    private static void retryMirror(String text, String url, String mirror, ImageView view, boolean vod, boolean fromBypass) {
         view.post(new Runnable() {
             @Override
             public void run() {
@@ -447,21 +456,42 @@ public class ImgUtil {
                     PicLog.imgRetry(url, mirror, text, "skip", null);
                     return;
                 }
+                // R91：重试跳同挂有界看门狗（镜像/绕行域也可能挂起）；到点＝与失败终态同路。
+                final PicCtl ctl2 = new PicCtl();
+                ctl2.wd = () -> {
+                    if (ctl2.done) return;
+                    if (!url.equals(view.getTag())) return;
+                    ctl2.done = true;
+                    PicLog.imgRetry(url, mirror, text, "timeout", null);
+                    metaPosterFallback(text, url, view, vod);   // R103：超时不落早块＝海报找回优先，彩块末级收口
+                };
+                view.postDelayed(ctl2.wd, PIC_TIMEOUT_MS);
                 try {
                     RequestBuilder<Drawable> builder = Glide.with(view).load(getUrl(mirror)).listener(new RequestListener<Drawable>() {
                         @Override
                         public boolean onLoadFailed(@Nullable GlideException e, Object model, @NonNull Target<Drawable> target, boolean isFirstResource) {
-                            // 镜像也失败＝同一张图连着失败两次：原始 url 的窗口在此翻倍（镜像 url 始终不入表）。
-                            rememberFail(url);
-                            // β61：镜像域名自己也是连接层失败 ⇒ 一并记坏（下次入口改写就会跳过它，A 的"不再白等"要求覆盖镜像）。
-                            if (isConnectionFailure(e)) markBadHost(mirror);
+                            // R103：镜像也失败＝原始 url 退避表翻倍入表退役（黑名单表已整体退役）。
+                            // β61：镜像域名自己也是连接层失败 ⇒ 一并记坏（60s 短窗，下次入口改写跳过它）。
+                            boolean conn = isConnectionFailure(e);
+                            if (conn) markBadHost(mirror);
                             PicLog.imgRetry(url, mirror, text, "fail", e);
+                            // R89（β24·R2·c）：dnsPic 绕行**直链**自身又连接层失败且直链域有候选 ⇒ 补一跳
+                            // 非坏候选镜像（exclude2＝绕行直链自己的域，不回头）；总次数有界＝hop2 之后
+                            // fromBypass=false 不再递归，不循环。其余终态走 R3 海报兜底。
+                            if (ctl2.done) return true;   // R91：看门狗已先行收敛
+                            ctl2.done = true;
+                            view.removeCallbacks(ctl2.wd);
+                            String hop2 = fromBypass && conn ? secondHop(mirror) : null;
+                            if (hop2 != null) retryMirror(text, url, hop2, view, vod, false);
+                            else metaPosterFallback(text, url, view, vod);   // R89（β24·R3）：镜像/绕行链尽头＝海报兜底（色块已在，非黑不变）
                             return true;
                         }
 
                         @Override
                         public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
-                            failed.remove(url);
+                            ctl2.done = true;
+                            view.removeCallbacks(ctl2.wd);
+                            // R103：failed.remove 随黑名单退役（成功＝真图上屏即清态，无表可清）。
                             PicLog.imgRetry(url, mirror, text, "ok", null);
                             return false;
                         }
@@ -472,33 +502,202 @@ public class ImgUtil {
                     // β84 的丙（A：「这条必须做」）：这里过去只 printStackTrace，异常消失在 System.err 里，
                     // β83 那一轮要靠 C 去抓 System.err 才看得见。现在把它打到 FireFlyPic，判据名 result=err。
                     PicLog.imgRetry(url, mirror, text, "err", e);
+                    ctl2.done = true;   // R91：发起异常即终态＝看门狗不再补收敛
                 }
             }
         });
     }
 
-    private static RequestListener<Drawable> getListener(String text, String url, String fired, ImageView view, boolean vod) {
+    /**
+     * R84（⑤）：内置图代理 `…/proxy?do=dnsPic&url=<原图>&referer=…` 的**直链绕行候选**。
+     * <p>
+     * 现场（C round84 只读定位）：dnsPic 由第三方播放器 jar 内部处理（catvod
+     * {@code BaseLoader.proxy→jarLoader.proxy}，本仓无该段源码＝代理内解析/转发**不可修**）；上游域被
+     * DNS 污染时 jar 断连（CLOSE_WAIT 残留），Glide 首发拿不到图＝黑块窗口。app 侧根治＝失败后**换路**：
+     * 抽出 url= 参数原图直链再试一次——Glide 的 OkHttp 栈带本机 DNS/DoH 环境，与 jar 内转发栈不同路，
+     * 污染形态下有机会直连成功。同批接口数据的镜像 URL（如 gimg 百度系）不落库＝无从择优，直链即通用候选。
+     * 复用 {@link #retryMirror} 的**有界一次**链（不入表/不循环/view tag 身份闸全沿 β84），
+     * 仍失败＝原始 url 退避表翻倍＋首字母色块占位＝非纯黑、不阻塞他卡。
+     */
+    @Nullable
+    private static String proxyBypass(String fired) {
+        if (fired == null || !fired.contains("do=dnsPic")) return null;
+        try {
+            int q = fired.indexOf('?');
+            if (q < 0) return null;
+            for (String kv : fired.substring(q + 1).split("&")) {
+                if (!kv.startsWith("url=") || kv.length() <= 4) continue;
+                String u = java.net.URLDecoder.decode(kv.substring(4), "UTF-8");
+                return u.startsWith("http") ? u : null;
+            }
+        } catch (Throwable e) {
+            return null;
+        }
+        return null;
+    }
+
+    /**
+     * R89（β24·R2·c）：绕行直链失败后的第二跳——直链 host 若在候选表且有非坏候选，返回换好 host 的 url，
+     * 否则 null（多数站点直链无候选＝终态）。总链长有界：本跳只在 fromBypass 链上发生一次，hop 内不再跳。
+     */
+    @Nullable
+    private static String secondHop(String bypassed) {
+        String host = hostOf(bypassed);
+        if (mirrorCandidates(host) == null) return null;
+        String next = pickHost(host);
+        return next == null ? null : swapHost(bypassed, host, next);
+    }
+
+    /**
+     * R89（β24·R3）：坏图最后一级＝按片名用发现链（TMDB/豆瓣同源缓存）兜海报，**每片名进程内一次**
+     * （posterTried＝负缓存与并发闸合一，防风暴最简形态）。候选序＝TMDB 竖海报（w342 卡片档）→
+     * 缓存横版图（含豆瓣 img3 原图，centerCrop 出图可接受）→ 无候选/未缓存且模式≠off 时异步 fetchMeta
+     * 补一次（回调库内 main 线程保证；hit 且带 poster 才回填，写回沿 R39-B「迟到也写」纪律）。
+     * off＝绝不发外网（设置红线沿 β12 口径）；成功回填后原图永不恢复也只是海报，色块语义不破（非黑）；
+     * view tag 闸沿 β84（view 已复用＝整段丢弃，不抢新条目）。日志 host-only＋片名前 6 字（PicLog 纪律）。
+     */
+    /**
+     * R89（β24·R3）→R103（规则重定）：坏图找回末级＝按片名走发现链兜海报；本片名 **10 分钟 TTL 窗**
+     * 内只发一次（同名片多卡防风暴语义不变），**到期/重绑可再试**（旧「进程内一次」＝固化缺口退役）。
+     * 彩块**末级化**：本方法每个到不了真图的出口（限流/无名/无候选/off/miss/err）都收口落首字母彩色
+     * 字块＝「全部图源失败才允许彩块」；loadPoster 的 dead 同样收口。tag 代际闸全程护送（不覆盖新绑图）。
+     */
+    private static void metaPosterFallback(String text, String url, ImageView view, boolean vod) {
+        if (!url.equals(view.getTag())) return;
+        if (TextUtils.isEmpty(text) || !posterRetryAllowed(text)) {
+            view.setImageDrawable(getTextDrawable(text, vod));   // 限流/无名卡＝本 bind 终态彩块
+            return;
+        }
+        String cand = posterCandidate(text);
+        if (cand != null) {
+            PicLog.metaPoster(text, "cache");
+            loadPoster(cand, text, url, view, vod);
+            return;
+        }
+        if (BackdropDiscovery.MODE_OFF.equals(Setting.getBackdropMode())) {
+            PicLog.metaPoster(text, "off");
+            view.setImageDrawable(getTextDrawable(text, vod));
+            return;
+        }
+        try {
+            BackdropDiscovery.fetchMeta(text, "", 0, "", (metaJson, id, type, poster, state) -> {
+                if (metaJson != null && !metaJson.isEmpty()) {
+                    BackdropDiscovery.putMeta(text, "", id, type, poster, metaJson);   // 迟到也写（R39-B）
+                }
+                if (!"hit".equals(state) || TextUtils.isEmpty(poster)) {
+                    PicLog.metaPoster(text, "miss");
+                    if (url.equals(view.getTag())) view.setImageDrawable(getTextDrawable(text, vod));
+                    return;
+                }
+                if (!url.equals(view.getTag())) return;
+                PicLog.metaPoster(text, "hit");
+                loadPoster(TmdbBackdrop.IMAGE_BASE + "/w342" + poster, text, url, view, vod);
+            });
+        } catch (Throwable e) {
+            PicLog.metaPoster(text, "err");
+            if (url.equals(view.getTag())) view.setImageDrawable(getTextDrawable(text, vod));
+        }
+    }
+
+    /** R103：posterTried TTL 判（10 分钟窗内同片名不再重发兜底；到期重绑可试＝规格「TTL/重绑重试」条）。 */
+    private static boolean posterRetryAllowed(String name) {
+        long now = System.currentTimeMillis();
+        synchronized (posterTried) {
+            Long at = posterTried.get(name);
+            if (at != null && now - at < PIC_POSTER_RETRY_MS) return false;
+            posterTried.put(name, now);
+            return true;
+        }
+    }
+
+    /** R89（β24·R3）：本地候选查询＝TMDB 竖海报优先、缓存横版次之；皆无返回 null（不发外网）。 */
+    @Nullable
+    private static String posterCandidate(String name) {
+        BackdropDiscovery.Result r = BackdropDiscovery.cachedByName(name);
+        if (r == null) return null;
+        if (!r.poster.isEmpty()) return TmdbBackdrop.IMAGE_BASE + "/w342" + r.poster;
+        if (r.url != null && r.url.startsWith("http")) return r.url;
+        return null;
+    }
+
+    /**
+     * R89（β24·R3）：海报回填——仍 post 出回调栈（β84 assertNotCallingCallbacks 纪律），tag 再闸一次
+     * （异步等待期间卡可能被复用）；成功/失败都**不动退避表**（原 url 的记录语义已终态，海报是增强项）。
+     * 失败保持既有色彩块（占位已由 getListener 落位），仅留结构日志。尺寸＝view 自身档位，零新 override。
+     */
+    private static void loadPoster(String poster, String text, String url, ImageView view, boolean vod) {
+        view.post(() -> {
+            if (!url.equals(view.getTag())) return;
+            try {
+                RequestBuilder<Drawable> builder = Glide.with(view).load(getUrl(poster)).listener(new RequestListener<Drawable>() {
+                    @Override
+                    public boolean onLoadFailed(@Nullable GlideException e, Object model, @NonNull Target<Drawable> target, boolean isFirstResource) {
+                        PicLog.metaPoster(text, "dead");
+                        // R103：海报候选也取不到＝全部图源失败 → 末级彩块收口（tag 闸＝不覆盖重绑后的新图）。
+                        if (url.equals(view.getTag())) view.setImageDrawable(getTextDrawable(text, vod));
+                        return true;
+                    }
+
+                    @Override
+                    public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
+                        return false;
+                    }
+                });
+                if (vod) builder.centerCrop().into(view);
+                else builder.fitCenter().into(view);
+            } catch (Throwable e) {
+                PicLog.metaPoster(text, "err");
+            }
+        });
+    }
+
+    private static RequestListener<Drawable> getListener(String text, String url, String fired, ImageView view, boolean vod, PicCtl ctl) {
         return new RequestListener<>() {
             @Override
             public boolean onLoadFailed(@Nullable GlideException e, Object model, @NonNull Target<Drawable> target, boolean isFirstResource) {
-                view.setImageDrawable(getTextDrawable(text, vod));
-                String mirror = mirrorUrl(url, fired);
-                // β84（A 批的甲）：先入表、后重试——退避表不许因为「重试这条路没走通」而漏记。
-                // mirror == null（非豆瓣域名／池里没有别的候选）时，这两句就是 β82 的原行为，逐字不变。
-                rememberFail(url);
+                if (ctl.done) return true;   // R91：看门狗已先行收敛＝不重复消费
+                ctl.done = true;
+                view.removeCallbacks(ctl.wd);
                 PicLog.imgFail(url, text, e, isFirstResource);
-                // β61：连接层失败 ⇒ 把**实际发出去的那个域名**记坏（有状态码的不记，见 isConnectionFailure）。
-                if (isConnectionFailure(e)) markBadHost(fired);
-                if (mirror != null) retryMirror(text, url, mirror, view, vod);
+                convergeFail(text, url, fired, view, vod, e);
                 return true;
             }
 
             @Override
             public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
-                // β51 / TV-04：成功一次立即整条清除（A 批的"成功立即恢复"）——到期重试成功的图不会再占用退避窗口。
-                failed.remove(url);
+                ctl.done = true;
+                view.removeCallbacks(ctl.wd);
+                // R103（规则重定＝规格「旧回调不得覆盖较新成功图」双向界）：本图成功上屏；
+                // 「成功清失败态」随黑名单表退役。清态只清本 bind 在飞狗；**不动 view 现图**——
+                // Glide 对 rebind 的新请求接管 target，旧请求资源不再回调，无需手工干预。
                 return false;
             }
         };
+    }
+
+    /**
+     * β59/β82/β84/β89 失败收敛单点（R91 自 getListener 抽取，判据逐字不变；看门狗路 e＝null＝
+     * 不记坏域名（isConnectionFailure(null)＝false）、imgFail 以 err=no-exception 形态可辨）。
+     */
+    /**
+     * β59/β82/β84/β89 失败收敛单点 →R103（round103-1 规则重定）：收敛**不再先落色块、不再记任何
+     * 黑名单/退避长表**——优先级链固定为「真图找回优先」：镜像/proxyBypass/secondHop → TMDB/豆瓣
+     * metaPosterFallback → 全部失败才由 metaPosterFallback 各终态出口落首字母彩色字块（末级）。
+     * e==null（看门狗逃逸）与真失败同走找回链；err=no-exception 类超时不永久化（无任何持久写点）。
+     * hostBad 仍记但只影响首发域名选择（60s 短窗，R103 换代），不参与显示优先级。
+     */
+    private static void convergeFail(String text, String url, String fired, ImageView view, boolean vod,
+                                     @Nullable GlideException e) {
+        if (!url.equals(view.getTag())) return;   // R103 代际闸：已换绑＝旧失败不碰新卡（旧回调/旧狗不覆盖新图）
+        String mirror = mirrorUrl(url, fired);
+        boolean bypass = false;
+        if (mirror == null) {
+            mirror = proxyBypass(fired);   // R84（⑤）：非豆瓣域＝dnsPic 代理失败试直链绕行（仍走有界一次链）
+            bypass = mirror != null;       // R89（β24·R2·c）：绕行直链自身再连接层失败＝允许补一跳候选（总链有界）
+        }
+        // β61：连接层失败 ⇒ 把**实际发出去的那个域名**记入 60s 短换域窗（有状态码的不记，见 isConnectionFailure）。
+        if (isConnectionFailure(e)) markBadHost(fired);
+        if (mirror != null) retryMirror(text, url, mirror, view, vod, bypass);
+        else metaPosterFallback(text, url, view, vod);   // 无候选/绕行＝海报找回；终态彩块在其出口收口
     }
 }

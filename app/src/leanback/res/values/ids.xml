@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- R93（手测⑦）：评分就地刷新用的角标视图 tag（绑定时记片名，到达后定向 setText，零整表重绑）。 -->
+<resources>
+    <item name="rating_watch_name" type="id" />
+    <!-- R114（round114-项④）：海报卡根视图 keyed tag＝bind 时绑 VodTag 身份（name/site/id），
+         返回首页按父链 tag 采集/恢复（不再靠 RecyclerView/GridView 容器类型判断）。 -->
+    <item name="tag_vod" type="id" />
+</resources>

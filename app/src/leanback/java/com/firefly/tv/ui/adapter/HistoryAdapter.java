@@ -76,12 +76,17 @@ public class HistoryAdapter extends BaseDiffAdapter<History, HistoryAdapter.View
         // getSiteName() 不再进卡面，改 GONE；右下备注保持不显。
         // β8 R1＋R2：左上字样＝详情页选集格同款 episodeLabel（前置白名单＋「第N集」＋后置尾串），角标与详情页同字样；
         // 显隐只看文本空不空——解析不出集号也上屏（落回剥后原名），仅 vodRemarks 为空才 GONE。
-        String label = EpisodeNameUtil.episodeLabel(item.getVodRemarks());
+        // R89（β24·R10）：左上＝仅历史剧集「第z集」（与首页行 HistoryPresenter 同尺同退役口径）；
+        // 右上＝唯一评分角标（site 节点，无评分显 0 不隐藏）。
+        int z = com.firefly.tv.bean.EpisodeOrder.parseNumber(item.getVodRemarks());
+        String label = z > 0 ? holder.itemView.getContext().getString(com.firefly.tv.R.string.meta_now_ep, z) : "";
         holder.binding.year.setText(label);
         // β8 裁2：显隐判据走 `trim().isEmpty()`（纯空白不留一个只有背景的空胶囊），文本仍是未 trim 原值⇒与详情页逐字一致。
         // 不用 String.isBlank()：那是 API 30＋，本包 minSdk 24、电视 Android 9／API 28，属 β27 同型的运行期 NoSuchMethodError 坑。
         holder.binding.year.setVisibility(label.trim().isEmpty() ? View.GONE : View.VISIBLE);
-        holder.binding.site.setVisibility(View.GONE);
+        holder.binding.site.setText(com.firefly.tv.utils.BackdropDiscovery.scoreText(item.getVodName(), 0d));
+        holder.binding.site.setTag(com.firefly.tv.R.id.rating_watch_name, item.getVodName());   // R93（手测⑦）
+        holder.binding.site.setVisibility(View.VISIBLE);
         holder.binding.remark.setVisibility(View.GONE);
         holder.binding.delete.setVisibility(!delete ? View.GONE : View.VISIBLE);
         ImgUtil.load(item.getVodName(), item.getVodPic(), holder.binding.image);

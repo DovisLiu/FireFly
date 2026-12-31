@@ -134,6 +134,50 @@ public final class DetailLog {
         return "host=" + (host == null ? "none" : host) + " len=" + url.length();
     }
 
+    /**
+     * 2.2.0-B1（SRS §6.5）：横版背景发现链的唯一新增日志行。
+     * 口径 {@code bg tmdb src=cache|tmdb|douban|none state=off|hit|miss|timeout|error|stale ms=<int> host=<host> len=<int>}；
+     * 复用 {@link #mask(String)} 脱敏 ⇒ 不打片名、不打完整 URL/query/Key。既有方法一字未改。
+     */
+    public static void backdrop(String src, String state, long ms, String url) {
+        Log.d(TAG, "bg tmdb src=" + src + " state=" + state + " ms=" + ms + " " + mask(url));
+    }
+
+    /**
+     * 2.2.0-B2 rev3（新 SRS §0.3）：Key 槽位行——{@code bg tmdb key_slot=A|B|custom state=use|switch|fail ms=<int> http=<code>}。
+     * 只写槽位名与 HTTP 码（0＝超时/网络），绝不涉及 Key 明文。既有方法零改动。
+     */
+    /** R93（追加 11）：TMDB 传输层熔断账——state=cool/recover，n=连败数，cd=冷却毫秒（无 Key/host 明文）。 */
+    public static void poolTransport(String state, int n, long cdMs) {
+        Log.d(TAG, "tmdb pool state=" + state + " n=" + n + " cd=" + cdMs);
+    }
+
+    public static void keySlot(String slot, String state, long ms, int http) {
+        Log.d(TAG, "bg tmdb key_slot=" + slot + " state=" + state + " ms=" + ms + " http=" + http);
+    }
+
+    /**
+     * 3.0.0-beta1 / R39-A4（TV 计划 §2.1.5）：元数据链唯一新增日志行——
+     * {@code meta tmdb state=hit|miss|timeout|error|fallback ms=<int> host=<host> len=<int>}；
+     * 只打状态/耗时/主机/长度（缓存条目 JSON 长度或 biography 长度），**绝不**打片名、完整 URL、Key 或字段值。
+     */
+    public static void meta(String state, long ms, String host, int len) {
+        Log.d(TAG, "meta tmdb state=" + state + " ms=" + ms + " host=" + host + " len=" + len);
+    }
+
+    /** R39-A4：点演员人物简介行（与 meta 同隐私口径）。 */
+    public static void metaPerson(String state, long ms, int len) {
+        Log.d(TAG, "meta person state=" + state + " ms=" + ms + " len=" + len);
+    }
+
+    /**
+     * R43-A5（TV 计划 beta3）：豆瓣评分链日志——{@code meta douban state=hit|miss|timeout|error ms=<int>}；
+     * 只报状态/耗时（评分值本身走 UI 文本，不入日志），**不打片名/完整 URL/Key**（同 meta 隐私口径）。
+     */
+    public static void doubanRating(String state, long ms) {
+        Log.d(TAG, "meta douban state=" + state + " ms=" + ms);
+    }
+
     public static void flagState(int committedFlag, int focusFlag, String confirmAction, boolean browseOnly) {
         Log.d(TAG, "flagState committedFlag=" + committedFlag + " focusFlag=" + focusFlag
                 + " confirmAction=" + confirmAction + " browseOnly=" + browseOnly);

@@ -77,12 +77,14 @@ public class KeepAdapter extends BaseDiffAdapter<Keep, KeepAdapter.ViewHolder> {
         String show = item.getVodShowRemarks();
         // β8 R1＋R2＋R3（乙案）：vodShowRemarks 非空→显原文（不清洗不截断，与 β35 现状逐字一致）；
         // 该列空→回落详情页选集格同款 episodeLabel（角标与详情页同字样，无集号也上屏）；再为空才 GONE。
-        String label = show == null || show.isEmpty() ? EpisodeNameUtil.episodeLabel(item.getVodRemarks()) : show;
-        holder.binding.year.setText(label);
+        // R89（β24·R10）：收藏非历史容器＝左上取消；右上＝唯一评分角标（site，无评分显 0 不隐藏）。
+        holder.binding.year.setText("");
         // β8 裁2：显隐判据走 `trim().isEmpty()`（任一档取到的文本若是纯空白就不留空胶囊），setText 仍是未 trim 原值⇒与详情页逐字一致。
         // 不用 String.isBlank()：那是 API 30＋，本包 minSdk 24、电视 Android 9／API 28，属 β27 同型的运行期 NoSuchMethodError 坑。
-        holder.binding.year.setVisibility(label.trim().isEmpty() ? View.GONE : View.VISIBLE);
-        holder.binding.site.setVisibility(View.GONE);
+        holder.binding.year.setVisibility(View.GONE);
+        holder.binding.site.setText(com.firefly.tv.utils.BackdropDiscovery.scoreText(item.getVodName(), 0d));
+        holder.binding.site.setTag(com.firefly.tv.R.id.rating_watch_name, item.getVodName());   // R93（手测⑦）
+        holder.binding.site.setVisibility(View.VISIBLE);
         holder.binding.remark.setVisibility(View.GONE);
         holder.binding.delete.setVisibility(!delete ? View.GONE : View.VISIBLE);
         ImgUtil.load(item.getVodName(), item.getVodPic(), holder.binding.image);

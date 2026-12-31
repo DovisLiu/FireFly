@@ -1,6 +1,7 @@
 package com.firefly.tv.setting;
 
 import com.firefly.tv.R;
+import com.firefly.tv.utils.BackdropDiscovery;
 import com.firefly.tv.utils.Formatters;
 import com.firefly.tv.utils.ResUtil;
 import com.github.catvod.utils.Prefers;
@@ -29,6 +30,73 @@ public class Setting {
 
     public static void putVodPreview(boolean preview) {
         Prefers.put("vod_preview", preview);
+    }
+
+    /**
+     * R72（TV 3.0.0-beta17，手测⑨-2）：右上角时钟显示开关——开/关，**默认开**（＝现行为，判据不空转）；
+     * 同 isVodPreview 风格落 Prefers ⇒ 重启天然持久。关闭＝全站时钟 INVISIBLE（占位保留、布局不塌、
+     * 右侧留白正常），生效点在 Clock 注册表复判，不需重启。键值本体零日志。
+     */
+    public static boolean isClockVisible() {
+        return Prefers.getBoolean("clock_visible", true);
+    }
+
+    public static void putClockVisible(boolean visible) {
+        Prefers.put("clock_visible", visible);
+    }
+
+    /**
+     * 2.2.0-B1（SRS §4）＋B2 rev3：TV 详情页横版背景双源级联的两个设置键。模板仿 {@link #isVodPreview()}（:26-31），
+     * 模式未设置默认 {@code tmdb}（rev3）、已设置但非法回落 {@code off}；两个 {@code put*} 末尾都触发
+     * {@link BackdropDiscovery#notifyConfigChanged()}（代际 ++、清内存 LRU／负缓存／inflight、重置退避与
+     * Key 池冷却；正缓存保留）。Key 只落本机 Prefers，不写日志。
+     */
+    public static String getBackdropMode() {
+        String mode = Prefers.getString("backdrop_mode", BackdropDiscovery.MODE_TMDB);
+        return BackdropDiscovery.MODE_TMDB.equals(mode) || BackdropDiscovery.MODE_DOUBAN.equals(mode)
+                || BackdropDiscovery.MODE_OFF.equals(mode) ? mode : BackdropDiscovery.MODE_OFF;
+    }
+
+    public static void putBackdropMode(String mode) {
+        Prefers.put("backdrop_mode", mode);
+        BackdropDiscovery.notifyConfigChanged();
+    }
+
+    /**
+     * R47（TV 3.0.0-beta5，首页轮播 v4 定案）＋R78（beta20 首页大修 §4）：轮播来源三选项
+     * **off/recommend/history，默认 recommend（推荐）**。旧存储值 {@code keep}（收藏轮播随首页收藏容器
+     * 退役）读取时**自动迁移映射为 recommend 并回写**，不落非法态；非法值同样回落 recommend。
+     * 与横版海报联动在 UI/装配侧收口：{@code backdrop_mode=off} 时轮播**强制关**（本键不改写、所选项保留，
+     * 恢复横版海报后自然生效）。
+     */
+    public static final String HERO_OFF = "off";
+    public static final String HERO_RECOMMEND = "recommend";
+    public static final String HERO_HISTORY = "history";
+    /** R78：仅存作旧值迁移比对（UI 不再有收藏轮播选项，首页不再有收藏容器）。 */
+    public static final String HERO_KEEP = "keep";
+
+    public static String getHomeHeroMode() {
+        String mode = Prefers.getString("home_hero_mode", HERO_RECOMMEND);
+        if (HERO_KEEP.equals(mode)) {          // R78（§4）：旧「收藏轮播」值读取即迁移为推荐（回写落盘）
+            Prefers.put("home_hero_mode", HERO_RECOMMEND);
+            return HERO_RECOMMEND;
+        }
+        return HERO_OFF.equals(mode) || HERO_HISTORY.equals(mode) ? mode : HERO_RECOMMEND;
+    }
+
+    public static void putHomeHeroMode(String mode) {
+        if (!HERO_OFF.equals(mode) && !HERO_HISTORY.equals(mode) && !HERO_RECOMMEND.equals(mode)) return;
+        Prefers.put("home_hero_mode", mode);
+    }
+
+    public static String getBackdropTmdbKey() {
+        String key = Prefers.getString("backdrop_tmdb_key", "");
+        return key == null ? "" : key;
+    }
+
+    public static void putBackdropTmdbKey(String key) {
+        Prefers.put("backdrop_tmdb_key", key);
+        BackdropDiscovery.notifyConfigChanged();
     }
 
     public static String getDoh() {

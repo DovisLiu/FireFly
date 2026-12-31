@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 3.0.0-beta3 / R43-A3（刘先生命名口径「聚焦/选中只在圆形头像外画描边」）：演员卡头像聚焦环——
+     透明底＋2dp 描边椭圆（token：on_dark_focus_stroke 同族线色，日夜成对值走 color 资源）；
+     挂在 56dp 头像外圈 62dp 框，默认 GONE，CastAdapter 随 itemView 持焦切换。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="@android:color/transparent" />
+    <stroke
+        android:width="@dimen/state_stroke_focus"
+        android:color="@color/on_dark_focus_stroke" />
+</shape>

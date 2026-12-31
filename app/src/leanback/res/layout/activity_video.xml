@@ -42,6 +42,75 @@
             android:layout_gravity="bottom"
             android:visibility="gone" />
 
+        <!-- R89（β24·R8）：缓冲海报页——准备/缓冲期显示「海报式底图＋轻量点指示＋正在加载中……」，
+             首帧 READY 淡出清除（不黑屏干转圈；失败 showError→hideProgress 同路收口）。底图＝intent pic
+             同图源（Glide 内存缓存命中＝零重解码，规格 R9「底图相同」口径）；focusable=false 不扰
+             video 焦点链与既有冻结链（showProgress/hideProgress 挂点纯增量）。 -->
+        <!-- R105（round105-B6）：竖版缓冲底图不再 centerCrop 裁切——竖版命中＝主体 FIT_END 贴右
+             整高＋左区 PosterWash 延展层（本 view，FIT_XY 全屏铺，与详情 β11 同源模型）；横版命中
+             本层置 GONE 走 R8/R9 原样。 -->
+        <ImageView
+            android:id="@+id/bufferWash"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:focusable="false"
+            android:scaleType="fitXY"
+            android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/bufferPoster"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:focusable="false"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
+
+        <!-- R97（手测①）：缓冲加载文字**下移至转圈下方＋去抖动**——原 bufferText 单条 center＋shape_vod_remark
+             背景/padding 与转圈重叠，且每 tick 整串重设（1..6 点宽度变化）center 致整串左右跳。改＝
+             bufferWrap 定宽文字容器（layout_gravity center＋marginTop **72dp**＝全屏文字顶 ≈664，转圈底
+             ≈600、traffic 底 ≈644 皆不压；卡态 675px 高内自容，traffic 40dp 不叠）：bufferLabel 固定
+        @string/video_loading ＋ bufferDots **定宽点区左对齐**（R103 口径：点字符＝半角 '.'，
+             定宽 36dp；R105-B9：字号 13→14sp 同放一档，点区重核 6×14sp≈60px＜72px 恒容；
+             n=1..6 只改点区内容＝容器总宽恒定、零左右跳）。背景/padding/胶囊全去；
+             6 点轮现/animOff 静态态（6×'.'）/hide-fade 同步见 VideoActivity（动画单位＝bufferWrap 整体）。 -->
+        <LinearLayout
+            android:id="@+id/bufferWrap"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:layout_marginTop="72dp"
+            android:focusable="false"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/bufferLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:focusable="false"
+                android:text="@string/video_loading"
+                android:textColor="@color/text_remark"
+                android:textSize="14sp" />   <!-- R105（round105-B9）：13→14sp 放大一号 -->
+
+            <!-- R103（round103-5）：点字符 ● → 半角 '.'；定宽 88dp→36dp。R105（round105-B9）：
+                 字号 13→14sp 放大一号＝点区重核 6×14sp '.' ≈6×10＝60px＜72px（36dp）仍容得，
+                 定宽不变（重算结论）；左对齐/零跳律沿保；label/dots 同 14sp。 -->
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/bufferDots"
+                android:layout_width="36dp"
+                android:layout_height="wrap_content"
+                android:ellipsize="none"
+                android:focusable="false"
+                android:gravity="start"
+                android:maxLines="1"
+                android:textColor="@color/text_remark"
+                android:textSize="14sp"
+                tools:text="......" />
+        </LinearLayout>
+
         <include
             android:id="@+id/progress"
             layout="@layout/view_progress"

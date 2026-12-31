@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- R107（手测追加③）：TV 启动系统起始窗＝纯黑＋居中横版透明 LOGO（主体宽=画布 25%＝屏宽 25%，
+     16:9 屏 fill 等比无变形）——AndroidX SplashScreen 库在 API<31 强制圆形容器的替代方案：
+     起始预览窗直接吃本 windowBackground（无圆形底/无图标容器/无文字/点/动画）；App 首帧由
+     activity_home splash 承接层（黑底＋splashLogo＝屏宽/4 同位同尺）无缝接续。 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@android:color/black" />
+    <item
+        android:drawable="@drawable/splash_start_full"
+        android:gravity="fill" />
+</layer-list>

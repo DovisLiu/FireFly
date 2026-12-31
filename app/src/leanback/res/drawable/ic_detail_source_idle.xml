@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- R30 / 2.2.0-beta8（刘先生「选中态更醒目」）：换源按钮**收起常态**＝空心漏斗（filter_alt outline，
+     Material 公共 path，双线镂空）；展开态改回实心 ic_vod_filter_on＋红（见 DetailActivity#toggleSourceRow）。
+     固有 20dp 与 keep 同规；着色仍走布局 android:tint=detail_button_text 状态表。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:tint="@color/icon_primary"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@android:color/white"
+        android:fillType="evenOdd"
+        android:pathData="M7,6h10l-3.45,4.5V19h-3.1v-8.5L7,6zM4.25,5.61C6.27,8.2 10,13 10,13v6c0,0.55 0.45,1 1,1h2c0.55,0 1,-0.45 1,-1v-6c0,0 3.72,-4.8 5.74,-7.39C20.25,4.95 19.78,4 18.95,4H5.04C4.21,4 3.74,4.95 4.25,5.61z" />
+</vector>

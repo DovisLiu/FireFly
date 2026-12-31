@@ -70,10 +70,10 @@
         <item name="cornerSize">24dp</item>
     </style>
 
-    <style name="Theme.Splash" parent="Theme.SplashScreen">
-        <item name="postSplashScreenTheme">@style/Theme.App</item>
-        <item name="windowSplashScreenBackground">#F2F7FA</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+    <!-- R107（手测追加③）：起始窗改纯静态 windowBackground（黑＋横版透明 LOGO 25%）——
+         AndroidX SplashScreen 库（API<31 必配圆形容器）整路径退役，圆形包装根因；淡切由窗口转场沿保。 -->
+    <style name="Theme.Splash" parent="Theme.App">
+        <item name="android:windowBackground">@drawable/splash_start_layer</item>
     </style>
 
     <style name="Theme.App" parent="Theme.Base" />

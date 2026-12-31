@@ -4,7 +4,17 @@
      电影/剧集/动漫/综艺等为源分类，属点播页二级菜单（源返回什么就列什么），不占一级导航。
      T-158（拍板 50④，刘先生 beta7 反馈五.1）：胶囊高亮底色加宽——各项左右内边距 12/14dp→16/18dp；
      容器 clipChildren=false/clipToPadding=false，保证首/末项高亮胶囊左右半圆完整不被裁切。
-     T-162（拍板 50⑤）：当前页不再留常亮灰底框（selector_nav_pill 已去掉 selected 底色）。 -->
+     T-162（拍板 50⑤）：当前页不再留常亮灰底框（selector_nav_pill 已去掉 selected 底色）。
+     R72（手测⑧）：顶导 52→44dp 同改下胶囊内边距收紧——根 5/5→3/3dp、项 7/7→5/5dp；
+     R74（手测③）：顶导再窄 44→35dp（=70px）——根 3/3→2/2、项 5/5→3/3，选中胶囊恒完整在
+     35dp 层内不超出/不裁切、14sp 文字不裁（胶囊 3+3+≈54px=60 ≤70）。
+     R78（beta20 大修 §2/§3）：第 5 项「片源」→「收藏」（ic_nav_keep 五角星＝详情页收藏图标同源造型，
+     点击进 KeepActivity，不再弹片源窗）；整体水平收紧——项 18→6dp、drawablePadding 5→4dp、间距 2→1dp；
+     R80（round79 C 退修②）：beta20 真机实测总宽 698px（976→71.5%＝压缩 28.5% 越过 §3 判据下限 742px，
+     r78 推算 ~824 为账面数非实测＝锚随实测修正非放宽）→ 项/搜索 6→**9dp**、根 6→**8dp** 回调
+     ＝预计 698+12×6≈**770px（78.9%∈80%±5%＝742–830）**；三列账＝beta19 实测 976／beta20 实测 698／
+     beta21 预期 ≈770；drawablePadding 沿 4dp、间距沿 1dp；字号 14sp／图标 16dp／纵向 3+3dp 与顶导
+     35dp＝零动＝胶囊仍完整在层内不裁字；LOGO/时钟（view_nav_toolbar）不动；全站同步（本件单源）。 -->
 <androidx.appcompat.widget.LinearLayoutCompat xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="wrap_content"
@@ -16,8 +26,8 @@
     android:background="@drawable/shape_nav_bar"
     android:paddingStart="8dp"
     android:paddingEnd="8dp"
-    android:paddingTop="5dp"
-    android:paddingBottom="5dp">
+    android:paddingTop="2dp"
+    android:paddingBottom="2dp">
 
     <com.google.android.material.textview.MaterialTextView
         android:id="@+id/nav_search"
@@ -27,11 +37,11 @@
         android:textColor="@color/selector_nav_text"
         android:drawableStart="@drawable/ic_nav_search"
         android:drawableTint="@color/selector_nav_text"
-        android:drawablePadding="5dp"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:paddingTop="7dp"
-        android:paddingBottom="7dp"
+        android:drawablePadding="4dp"
+        android:paddingStart="9dp"
+        android:paddingEnd="9dp"
+        android:paddingTop="3dp"
+        android:paddingBottom="3dp"
         android:singleLine="true"
         android:contentDescription="@string/nav_search"
         tools:text="" />
@@ -40,16 +50,16 @@
         android:id="@+id/nav_home"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="2dp"
+        android:layout_marginStart="1dp"
         android:background="@drawable/selector_nav_pill"
         android:textColor="@color/selector_nav_text"
         android:drawableStart="@drawable/ic_nav_home"
         android:drawableTint="@color/selector_nav_text"
-        android:drawablePadding="5dp"
-        android:paddingStart="18dp"
-        android:paddingEnd="18dp"
-        android:paddingTop="7dp"
-        android:paddingBottom="7dp"
+        android:drawablePadding="4dp"
+        android:paddingStart="9dp"
+        android:paddingEnd="9dp"
+        android:paddingTop="3dp"
+        android:paddingBottom="3dp"
         android:singleLine="true"
         android:text="@string/nav_home"
         android:textSize="14sp" />
@@ -58,16 +68,16 @@
         android:id="@+id/nav_vod"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="2dp"
+        android:layout_marginStart="1dp"
         android:background="@drawable/selector_nav_pill"
         android:textColor="@color/selector_nav_text"
         android:drawableStart="@drawable/ic_nav_movie"
         android:drawableTint="@color/selector_nav_text"
-        android:drawablePadding="5dp"
-        android:paddingStart="18dp"
-        android:paddingEnd="18dp"
-        android:paddingTop="7dp"
-        android:paddingBottom="7dp"
+        android:drawablePadding="4dp"
+        android:paddingStart="9dp"
+        android:paddingEnd="9dp"
+        android:paddingTop="3dp"
+        android:paddingBottom="3dp"
         android:singleLine="true"
         android:text="@string/nav_vod"
         android:textSize="14sp" />
@@ -76,52 +86,52 @@
         android:id="@+id/nav_live"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="2dp"
+        android:layout_marginStart="1dp"
         android:background="@drawable/selector_nav_pill"
         android:textColor="@color/selector_nav_text"
         android:drawableStart="@drawable/ic_nav_live"
         android:drawableTint="@color/selector_nav_text"
-        android:drawablePadding="5dp"
-        android:paddingStart="18dp"
-        android:paddingEnd="18dp"
-        android:paddingTop="7dp"
-        android:paddingBottom="7dp"
+        android:drawablePadding="4dp"
+        android:paddingStart="9dp"
+        android:paddingEnd="9dp"
+        android:paddingTop="3dp"
+        android:paddingBottom="3dp"
         android:singleLine="true"
         android:text="@string/nav_live"
         android:textSize="14sp" />
 
     <com.google.android.material.textview.MaterialTextView
-        android:id="@+id/nav_source"
+        android:id="@+id/nav_keep"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="2dp"
+        android:layout_marginStart="1dp"
         android:background="@drawable/selector_nav_pill"
         android:textColor="@color/selector_nav_text"
-        android:drawableStart="@drawable/ic_nav_source"
+        android:drawableStart="@drawable/ic_nav_keep"
         android:drawableTint="@color/selector_nav_text"
-        android:drawablePadding="5dp"
-        android:paddingStart="18dp"
-        android:paddingEnd="18dp"
-        android:paddingTop="7dp"
-        android:paddingBottom="7dp"
+        android:drawablePadding="4dp"
+        android:paddingStart="9dp"
+        android:paddingEnd="9dp"
+        android:paddingTop="3dp"
+        android:paddingBottom="3dp"
         android:singleLine="true"
-        android:text="@string/nav_source"
+        android:text="@string/nav_keep"
         android:textSize="14sp" />
 
     <com.google.android.material.textview.MaterialTextView
         android:id="@+id/nav_setting"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="2dp"
+        android:layout_marginStart="1dp"
         android:background="@drawable/selector_nav_pill"
         android:textColor="@color/selector_nav_text"
         android:drawableStart="@drawable/ic_nav_setting"
         android:drawableTint="@color/selector_nav_text"
-        android:drawablePadding="5dp"
-        android:paddingStart="18dp"
-        android:paddingEnd="18dp"
-        android:paddingTop="7dp"
-        android:paddingBottom="7dp"
+        android:drawablePadding="4dp"
+        android:paddingStart="9dp"
+        android:paddingEnd="9dp"
+        android:paddingTop="3dp"
+        android:paddingBottom="3dp"
         android:singleLine="true"
         android:text="@string/nav_setting"
         android:textSize="14sp" />

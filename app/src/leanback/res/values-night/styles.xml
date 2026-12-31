@@ -1,9 +1,8 @@
 <resources>
 
-    <style name="Theme.Splash" parent="Theme.SplashScreen">
-        <item name="postSplashScreenTheme">@style/Theme.App</item>
-        <item name="windowSplashScreenBackground">#15161A</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+    <!-- R107（手测追加③）：夜态同口径＝纯黑静态起始窗（无圆形容器/无白闪）。 -->
+    <style name="Theme.Splash" parent="Theme.App">
+        <item name="android:windowBackground">@drawable/splash_start_layer</item>
     </style>
 
 </resources>

@@ -1,5 +1,6 @@
 package com.firefly.tv.ui.activity;
 
+import android.text.SpannableStringBuilder;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -11,6 +12,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import androidx.core.content.ContextCompat;
 import android.view.KeyEvent;
 import android.view.TextureView;
 import android.view.ViewTreeObserver;
@@ -58,7 +60,9 @@ import com.firefly.tv.databinding.ActivityDetailBinding;
 import com.firefly.tv.databinding.AdapterDetailEpisodeBinding;
 import com.firefly.tv.databinding.AdapterDetailFlagBinding;
 import com.firefly.tv.databinding.AdapterSourceBinding;
+import com.firefly.tv.databinding.AdapterDetailCastBinding;   // R39-B：影片介绍弹窗演员卡
 import com.firefly.tv.databinding.DialogDetailDescBinding;
+import com.firefly.tv.databinding.DialogDetailPersonBinding;  // R39-B：点演员人物简介子层
 import com.firefly.tv.event.RefreshEvent;
 import com.firefly.tv.model.SiteViewModel;
 import com.firefly.tv.player.config.EffectiveConfig;
@@ -69,13 +73,20 @@ import com.firefly.tv.playback.vod.VodHistoryPolicy;
 import com.firefly.tv.setting.Setting;   // β19 / T-313：点播预览开关
 import com.firefly.tv.api.SiteApi;
 import com.firefly.tv.ui.base.BaseActivity;
+import com.firefly.tv.ui.custom.MetaRow;
 import android.graphics.drawable.BitmapDrawable;
 import com.firefly.tv.utils.ResUtil;   // β19 / T-311：换源列表的行内间距
 import com.firefly.tv.utils.PosterWash;
 import com.firefly.tv.utils.EpisodeNameUtil;   // β35 模块 B：选集显示名四步裁剪（TV 内部共用 util）
+import com.firefly.tv.utils.BackdropDiscovery;
+import com.firefly.tv.utils.TmdbKeyPool;   // 2.2.0-B2 rev3：有可用 Key 才尝试透明标题 Logo
+import com.firefly.tv.utils.TmdbMeta;   // R39-A（TV 计划 §2.1）：共享 TMDB 元数据层（弹窗/元信息行数据源）
 import com.firefly.tv.utils.ImgUtil;
 import com.firefly.tv.utils.Notify;
 import com.firefly.tv.utils.Task;
+
+import org.json.JSONArray;   // R39-B：meta JSON 读取
+import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -136,6 +147,14 @@ public class DetailActivity extends BaseActivity {
     // β19 / T-311：页内换源列表（数据仍是 mSourceList，不新增网络请求）；两个状态位只服务"展开/收起"
     private SourceRowAdapter mSourceRowAdapter;
     private boolean mSourceRowOpen;
+    // R31 / 项 1：展开换源前记录 ScrollView scrollY，收起时回原位（－1＝未展开态）。
+    private int mSourceOpenScrollY = -1;
+    // R34 / FAIL①（C round33：Prada/唐伯虎 scrollDelta=−4、AV5=−35 恒负不滚）：beta10 的 delta 在 post 首帧
+    // 测得，彼时换源行 RecyclerView 仅量到 ≈46px（终态 ≈96px）＝测量时机早于展开终态 ⇒ 恒被低估 ≈50px。
+    // 改「布局稳定回算」：sourceRowWrap 尺寸每次变化都按**当前剩余溢出量**重算并补滚（幂等，不多滚），
+    // 收起/重绑/代际变化即摘除监听（防旧片回调滚新片）。
+    private View.OnLayoutChangeListener mSourceSettle;
+    private int mSourceSettleGen;
     // β20 / T-322：选集单行的焦点记忆位（-1=无记忆）。只由选集卡焦点监听写入（C3：只记录不抢焦），
     // 换线路/换源重绑数据时在 selectFlag/switchSource 链里复位为 -1（新数据旧位置无意义）。
     private int mEpisodeFocusPos = -1;
@@ -148,6 +167,11 @@ public class DetailActivity extends BaseActivity {
     private String mId;
     private String mName;
     private String mPic;
+    /** R93（手测②）：详情当前**已应用**的横版背景 URL（＝bgFill 上屏同源件）；起播 intent 传给
+     *  缓冲页做「同底图」；竖版主体/失败即清空＝缓冲页自动回退竖版 pic。 */
+    private String mBgWideUrl = "";
+    private boolean mWide169Tried;   // R97（手测3）：非16:9 绕缓存重取的每-bind 有界闸
+    private String mWaitWideUrl = "";   // R105（round105-B4）：进页等待横版底图幂等 URL
     // T-301④：切源前记下的「当前集名」，供新源 bind() 做同名优先保持；取用一次即清（不污染非换源的 bind）。
     private String mKeepEpisodeName;
     private final List<Vod> mSourceList = new ArrayList<>();
@@ -193,6 +217,81 @@ public class DetailActivity extends BaseActivity {
     private String mFillTag = "pending"; // 证据行 fill= 取值：slideCrop / pending / wash / washNa（β11 起 blur50／rawCrop／cache 下线）
     private int mWashGen;                  // β11：取图代际号——换源后旧的后台延展结果必须作废（否则旧列贴到新图上）
     private Runnable mWashTask;            // β11：延展层在后台线程算；换源与销毁时作废
+    // 2.2.0-B1（SRS §6.3.1）：横版背景发现/缓存链的代际与 watchdog（紧邻既有字段区，不动既有字段）。
+    // mBindGen＝bind 代际（bind/onDestroy 无条件 ++）；mBgGen＝loadBg 入口代际（每次 ++，与 mWashGen 各自独立）；
+    // mBgToken＝最近一次发现会话 token；mBgPending＝四参 loadBg 入口消费的后台链上下文。
+    private int mBindGen;
+    private int mBgGen;
+    private int mBgToken;
+    private Runnable mBgWatchdog;
+    private BgTask mBgPending;
+    private boolean mOriginalChainStarted;   // 2.2.0-B1：原链每 bind 最多启动一次（缓存失败补启也走这条闸）
+    // 2.2.0-B2 rev3（新 SRS §1.3）：透明标题 Logo 链——bind 起 1200ms 定时、代际作废、命中/回退互斥。
+    private int mLogoGen;                    // bind/超时/销毁 ++：旧 Glide 结果与迟到的发现结果凭此作废
+    private int mLogoEpoch;                  // bind 时捕获的发现器 epoch（与 mLogoGen 双闸防串页）
+    private Runnable mLogoTimer;
+    private long mLogoStartMs;
+    private boolean mLogoSettled;            // 已出终态行（hit/miss/error/stale 之一）⇒ 定时器不再补 timeout
+    private boolean mLogoTimedOut;           // R43-A1：显示闸到点已打 timeout；同 bindGen/epoch 内迟到成功仍显示（state=late_hit）
+    // R39-A/B（TV 计划 §2.1）：当前片 TMDB 元数据面（bind 缓存优先直灌；弹窗与元信息行的唯一数据源）。
+    // mMetaJson＝裁剪后 JSON（null＝无）；mMetaId/Type/Poster＝本次生效身份（putMeta 迟到写回同款三元组）。
+    private String mMetaJson;
+    private int mMetaId;
+    private String mMetaType = "";
+    private String mMetaPoster = "";
+    private boolean mMetaFetching;           // 每 bind 至多一次补查（含 stale 后台刷新）
+    private double mDbRating;                // R43-A5：本 bind 豆瓣评分（0＝未取到；缓存优先/每 bind 一次补查）
+    private boolean mRatingFetching;         // R43-A5：每 bind 至多一次评分补查
+    private androidx.appcompat.app.AlertDialog mMetaDialog;      // 影片介绍弹窗单实例（mDescDialogOpen 闸）
+    private DialogDetailDescBinding mMetaVb;                     // 弹窗视图引用＝元数据迟到时逐字段刷新用
+    private final CastAdapter mCastAdapter = new CastAdapter();  // R39-B：弹窗演员表（数据随 bind 复位）
+    private androidx.appcompat.app.AlertDialog mPersonDialog;    // R39-B：人物简介子层
+    private int mPersonGen;                  // 人物弹窗代际（关窗/重开即作废在途回调）
+
+    // R37 / 问题②之三（A 初判成立）：/original 大图（AV5 2992×992）真机冷下载 1200ms 常超时＝「底图能出、
+    // 标题图不出」主因之一（底图有 4s watchdog）；显示预算提至 2000ms——文字标题全程在位不空白，
+    // 超时仍回 GONE＋timeout 日志（本闸从发起加载起算口径不变，A 裁定 round25）。
+    // R43-A1（TV 计划 beta3，刘先生「标题图经常不出」复核 b）：显示闸 2000→**3000ms** 与发现/底图预算对齐；
+    // 且闸到点不再作废 gen——同 bindGen/epoch 内迟到成功仍显示（见 mLogoTimer/late_hit）。
+    private static final long LOGO_BUDGET_MS = 3000L;
+
+    /** 2.2.0-B1：后台链（发现命中替换／缓存直铺）一次取图的上下文；原链不走这里（onFail=null，行为零变化）。 */
+    private static final class BgTask {
+        final String src;
+        final String url;
+        final String name;
+        final String year;
+        final int bindGen;
+        final int token;
+        final long dispatchMs;
+        final Runnable onFail;
+        final String logo;       // rev3：TMDB 命中同带的 Logo（写入正缓存 logo 字段；可 null）
+        // R39-A3：TMDB 命中身份三元组随背景一起写入同一正缓存条目（tmdb_id/tmdb_type/poster）。
+        final int foundId;
+        final String foundType;
+        final String foundPoster;
+        final boolean require169;   // R97（手测3）：宽 refresh 任务＝只接受解码 |iw/ih−16/9|≤0.05 的图（不合格＝保旧图不入层）
+        boolean failed;
+        boolean done;      // pass2 修复1：图片已合格应用——watchdog 迟到触发必须被此闸拦下（防缓存命中 4s 后被误杀回退原链）
+
+        BgTask(String src, String url, String name, String year, int bindGen, int token, Runnable onFail, String logo,
+               int foundId, String foundType, String foundPoster, boolean require169) {
+            this.src = src;
+            this.url = url;
+            this.name = name;
+            this.year = year;
+            this.bindGen = bindGen;
+            this.token = token;
+            this.dispatchMs = System.currentTimeMillis();
+            this.onFail = onFail;
+            this.logo = logo;
+            this.foundId = foundId;
+            this.foundType = foundType;
+            this.foundPoster = foundPoster;
+            this.require169 = require169;
+        }
+    }
+
 
     public static void start(Activity activity, String key, String id, String name, String pic) {
         start(activity, key, id, name, pic, false);
@@ -224,11 +323,19 @@ public class DetailActivity extends BaseActivity {
         mPic = getIntent().getStringExtra("pic");
         if (mName == null) mName = "";
         mBinding.progressLayout.showProgress();
+        // R105（round105-B4）：进详情等待双形态——已缓存横版＝横版图底＋「正在加载中」轮转点
+        // （无圆转圈、无 LOGO 叠加）；无横版缓存＝品牌启动动画（纯黑＋25% 横版 LOGO）。横版判定
+        // 沿用现有横版缓存/发现链（cachedByName 片名命中，与 bind 侧缓存判定同索引）。
+        BackdropDiscovery.Result waitCache = BackdropDiscovery.cachedByName(mName);
+        if (waitCache != null && waitCache.wide169 && !waitCache.url.isEmpty()) applyWideWait(waitCache.url);
         // β20 / T-316：播放图标 vector 固有 24dp，胶囊规格要 20px（10dp）⇒ 就地重设 compound drawable 的 bounds，
         // 不改 vector 本体（ic_widget_play 还被其他布局引用）。间距由布局 drawablePadding=@dimen/detail_btn_icon_gap 承担。
         android.graphics.drawable.Drawable playIcon = mBinding.play.getCompoundDrawablesRelative()[0];
         if (playIcon != null) {
-            int icon = getResources().getDimensionPixelSize(R.dimen.detail_btn_icon);
+            // R30 / 项 7 → R31（刘先生「beta8 仍不够大」）：detail_play_icon 20→24dp＝48px，且 drawableStart
+            // 换满视口专用件 ic_detail_play（旧 ic_widget_play path 仅占 11/24×14/24＝放大不显大根因）；
+            // 仍只重设 bounds，ic_widget_play 本体与他页引用不动；胶囊 80px 高居中、宽自适应、padding 16dp 不动。
+            int icon = getResources().getDimensionPixelSize(R.dimen.detail_play_icon);
             playIcon.setBounds(0, 0, icon, icon);
             mBinding.play.setCompoundDrawablesRelative(playIcon, null, null, null);
         }
@@ -248,8 +355,13 @@ public class DetailActivity extends BaseActivity {
         mBinding.keep.setOnClickListener(v -> toggleKeep());
         // T-301②（A 派单）：「换源」按钮不再进换源态，改为**弹源列表弹窗**（本方法成为唯一换源入口）
         mBinding.source.setOnClickListener(v -> toggleSourceRow());   // β19 / T-311：按钮只展开/收起列表，不切源
-        // β20 / T-321：简介可聚焦（层表 L_DESC），OK/点击＝弹居中可滚动全文弹层；BACK 关闭后焦点回简介（dismiss 监听保证）。
-        mBinding.desc.setOnClickListener(v -> showDescDialog());
+        // R39-B（TV 计划 §2.1.3，替代 β20/T-321 的 #desc 入口）：元数据行整体升格为「影片介绍」入口——
+        // metaRow 可聚焦可点击（层表 L_META），ENTER/点击＝打开影片介绍弹窗（元数据/演员头像/完整简介）；
+        // BACK 关闭后焦点回 metaRow（dismiss 监听保证，开/关零切源零切集）。
+        mBinding.metaRow.setOnClickListener(v -> showMetaDialog());
+        // 焦点态观感沿用旧 desc「去按钮化」口径（T-326）：无底色无边框，聚焦＝整行文字加粗＋行尾
+        // 双箭头转显（selector_desc_arrow 由状态自身驱动）；Typeface.create 按当前字族解析，不重置字体。
+        mBinding.metaRow.setOnFocusChangeListener((v, hasFocus) -> setMetaRowBold(hasFocus));
         // 播放按钮聚焦：单集立即预览；多集维持最后预览的集（v1.9 表）
         mBinding.play.setOnFocusChangeListener((v, hasFocus) -> {
             if (hasFocus && isSingleEpisode() && !currentEpisodes().isEmpty()) requestPreview(currentEpisodes().get(0), 0);
@@ -426,8 +538,10 @@ public class DetailActivity extends BaseActivity {
 
     // ================= β4 / 焦点唯一权威：层表 + 单一 dispatch 路由（A 裁定 1.3、2、冻结令） =================
 
-    /** 层名＝日志里的行名；`LAYERS` 的下标即 `focusMove row=`（C 判据可直接读序号）。 */
-    private static final String L_DESC = "desc";
+    /** 层名＝日志里的行名；`LAYERS` 的下标即 `focusMove row=`（C 判据可直接读序号）。
+     *  R39-B（TV 计划 §2.1.3）：原 L_DESC（#desc/#credits 双入口）随两行文字块移除，改挂 **L_META**
+     *  ＝元数据行「影片介绍>>」入口（row1 名从 `desc` 变 `meta`，C 对账按新行名读）。 */
+    private static final String L_META = "meta";
     private static final String L_BUTTONS = "buttons";
     private static final String L_FLAG = "flag";
     private static final String L_EPISODE = "episode";
@@ -436,8 +550,11 @@ public class DetailActivity extends BaseActivity {
     private static final String L_SOURCE_ROW = "rowSource";
     // T-301①（A 派单）：源层下线 ⇒ 层表曾收敛为四层 desc→buttons→flag→episode。
     // β19 / T-311 起为**五层**（末位追加 rowSource，见下）；β23 审计订正本注释与数组一致——**只改注释，行为未动**。
+    // 2.2.0-beta5 / R27（按钮组与标题同排）⇒ buttons 顶置；R97（手测2，β24 v4）＝按钮组**移出标题行**，
+    // 落 metaRow 之下、flagRow 之上 ⇒ 视觉/焦点序**meta→buttons→flag→episode→rowSource**
+    // （日志 row= 序号随之：row0=meta、row1=buttons；C 判据按新序读）。
     // `LAYERS` 下标＝日志 row=。
-    private static final String[] LAYERS = {L_DESC, L_BUTTONS, L_FLAG, L_EPISODE, L_SOURCE_ROW};
+    private static final String[] LAYERS = {L_META, L_BUTTONS, L_FLAG, L_EPISODE, L_SOURCE_ROW};
 
     /**
      * T-178 兜底闸门（记"用户已按键"）＋ β4 层表分派。
@@ -457,13 +574,15 @@ public class DetailActivity extends BaseActivity {
 
     /**
      * 层表分派（与设置页 β3 同法：表 + 实时可见性 + 单一 dispatch）。
-     * 边（{@link #edgeFrom}）保留**既判语义、不重排视觉**：
-     * · `buttons DOWN → 源行`＝T-196-a「从 play 按 DOWN 直达源卡行」原样保留；
+     * · 边（{@link #edgeFrom}）随 R27 视觉序重排（buttons→desc→flag→episode→rowSource）：
+     * · 旧 T-196-a「play DOWN 直达源卡行」与 T-301①「buttons↓=flag」口径**被 R27 取代**——
+     *   buttons（页顶）DOWN 先落 desc（GONE 逐级跳 flag/episode）；
      * · `源行 UP → 线路行（可见且有项）否则按钮行`＝**欠账①「换源态源卡 UP 能进线路行」**，
      *   且这一条现在对**卡片 itemView** 同样生效（旧实现只挂在行容器上，抢焦落在卡片时够不着）；
-     * · `desc UP → 吃键`／`episode DOWN → 吃键`＝顶/底不外溢（R3 同口径，放行系统搜索就是逃逸路径）；
-     * · 覆盖式（A 裁定 2）：确认态链能依次到达 play、desc、源行容器、源卡——
-     *   play↑=desc、desc↓=play、play↓=源行容器→行内首个可聚焦后代（源卡）。
+     * · R27 起顶行改 buttons：`buttons UP → 吃键`（标题行已是页顶，不再回 desc）／
+     *   `episode DOWN → 吃键`（source 收起时）＝顶/底不外溢（R3 同口径，放行系统搜索就是逃逸路径）；
+     * · 覆盖式（A 裁定 2，R27 重排）：确认态链依次到达 play→desc→源行容器→源卡——
+     *   play↓=desc、desc↑=play、desc↓=flag、episode↑=flag、source↑=episode。
      * 长按护栏同全站：`repeatCount>0` 不接管（交回默认路由做行内移动）。
      */
     private boolean routeUpDown(KeyEvent event) {
@@ -492,22 +611,27 @@ public class DetailActivity extends BaseActivity {
 
     /** 层 → 下一层（down=true 向下）；候选按优先级列出，第一个**实时可见**的胜出＝R5「焦点跳过不可见行」。 */
     private String edgeFrom(String layer, boolean down) {
+        // R27 / 2.2.0-beta5：按钮组与标题同排（页顶）⇒ 双向路由按新视觉序重排：
+        // buttons↑＝吃键（顶）；buttons↓＝desc（GONE 则 flag/episode）；desc↑＝buttons；desc↓＝flag（否则 episode）；
+        // flag↑＝desc（GONE 则 buttons）；flag↓＝episode；episode↑＝flag（GONE 则 desc/buttons）；
+        // episode↓＝source（展开时，收起吃键不外溢，T-311 原语义）；source↑＝episode（缺档逐级回退）；source↓＝吃键（底）。
+        // R97（手测2）＝按钮行下移 meta 之后：顶行吃键界从 buttons 移到 meta；buttons↔meta↔flag 邻接重排，
+        // 其余层候选链按新视觉序同步（GONE 逐级回退语义沿 R39-B/T-301①/T-311 不动）。
         switch (layer) {
-            case L_DESC:
+            case L_META:
+                // R97：meta 顶行（UP＝吃键，页顶沿 buttons 旧语义）；DOWN 先落 buttons（缺档逐级跳）。
                 return down ? nextVisible(L_BUTTONS, L_FLAG, L_EPISODE) : null;
             case L_BUTTONS:
-                // T-301①：buttons 的 DOWN **必须落 flag**——旧写法 nextVisible(源行, 集数行) 既跳过线路行、
-                // 又落在已下线的源层上（取证表 §1-② B5 记的那处「路由与视觉顺序不同构」就在这里）。
-                return down ? nextVisible(L_FLAG, L_EPISODE) : nextVisible(L_DESC);
+                return down ? nextVisible(L_FLAG, L_EPISODE) : nextVisible(L_META);
             case L_FLAG:
-                return down ? nextVisible(L_EPISODE) : nextVisible(L_BUTTONS, L_DESC);
+                return down ? nextVisible(L_EPISODE) : nextVisible(L_BUTTONS, L_META);
             case L_EPISODE:
                 // T-311：集数行 DOWN 在**换源列表展开时**进它（它就在集数之下），收起时 nextVisible 返回 null
                 // ⇒ 行为与 β47 一致（吃掉这把 DOWN，不外溢）。
-                return down ? nextVisible(L_SOURCE_ROW) : nextVisible(L_FLAG, L_BUTTONS, L_DESC);
+                return down ? nextVisible(L_SOURCE_ROW) : nextVisible(L_FLAG, L_BUTTONS, L_META);
             case L_SOURCE_ROW:
                 // 判据②：首项 UP 回集数行；DOWN 到底（本页最末层）＝吃键，不出页。
-                return down ? null : nextVisible(L_EPISODE, L_FLAG, L_BUTTONS, L_DESC);
+                return down ? null : nextVisible(L_EPISODE, L_FLAG, L_BUTTONS, L_META);
             default:
                 return null;
         }
@@ -811,11 +935,10 @@ public class DetailActivity extends BaseActivity {
     /** 层的实时可见性（不缓存——行的显隐只由 setDetail 运行期改）。 */
     private boolean layerVisible(String layer) {
         switch (layer) {
-            case L_DESC:
-                // β34 双入口：层的可见性＝「desc 可见」**或**「credits 接棒且可聚焦」。
-                // 只判 desc 的话，无简介片这一层会被 nextVisible 判成不可见 ⇒ UP/DOWN 直接跳过人员行（焦点到不了入口）。
-                return mBinding.desc.getVisibility() == View.VISIBLE
-                        || (mBinding.credits.getVisibility() == View.VISIBLE && mBinding.credits.isFocusable());
+            case L_META:
+                // R39-B：层可见性＝metaRow 可见**且可聚焦**（计划 §2.1.3：元数据/简介/演员全空时 bind 判
+                // focusable=false 且整行 GONE ⇒ 本层自动从层表摘除，上下键跳过，不占层不空白）。
+                return mBinding.metaRow.getVisibility() == View.VISIBLE && mBinding.metaRow.isFocusable();
             case L_BUTTONS:
                 return mBinding.play.getVisibility() == View.VISIBLE;
             case L_FLAG:
@@ -843,9 +966,8 @@ public class DetailActivity extends BaseActivity {
      *  记忆位失效（换线路/换源重绑后越界、holder 未布局）⇒ 回落行容器（focusStep 下钻到当前滚动位首卡）。 */
     private View layerEntry(String layer) {
         switch (layer) {
-            // β34 双入口：落点＝「desc 可见且可聚焦」用它，否则用接棒的 credits（两者都不可用时本层已判不可见，不会走到这）
-            case L_DESC: return mBinding.desc.getVisibility() == View.VISIBLE && mBinding.desc.isFocusable()
-                    ? mBinding.desc : mBinding.credits;
+            // R39-B：落点＝metaRow 本身（单一 TextView 容器入口，focusStep 直接持焦，不再下钻）
+            case L_META: return mBinding.metaRow;
             case L_BUTTONS: return mBinding.play;
             case L_FLAG: return mBinding.flagRecycler;
             case L_EPISODE: return episodeEntry();
@@ -865,9 +987,9 @@ public class DetailActivity extends BaseActivity {
     /** 焦点归层：容器自身、行内卡片、卡片内文字都算同一层（沿父链找，不看 position，见根因第二节）。 */
     private String layerOf(View focus) {
         if (focus == null) return null;
-        // β34 双入口：credits 也归 L_DESC（它是 TextView、无子节点 ⇒ 不必走 within 沿父链）。
-        // 不归层的话，焦点停在 credits 上时 layerOf 返回 null ⇒ 本行的 UP/DOWN 路由整块失效（按键外溢到页面级）。
-        if (focus == mBinding.desc || focus == mBinding.credits) return L_DESC;
+        // R39-B：metaRow 归 L_META（行容器自身持焦；子 TextView 均 focusable=false ⇒ 无需沿父链）。
+        // 不归层的话，焦点停在入口行上时 layerOf 返回 null ⇒ 本行的 UP/DOWN 路由整块失效（按键外溢到页面级）。
+        if (focus == mBinding.metaRow) return L_META;
         if (focus == mBinding.play || focus == mBinding.keep || focus == mBinding.source) return L_BUTTONS;
         if (within(mBinding.flagRecycler, focus)) return L_FLAG;
         if (within(mBinding.sourceRow, focus)) return L_SOURCE_ROW;
@@ -957,7 +1079,7 @@ public class DetailActivity extends BaseActivity {
         if (!hasFocus || mKeySeen) return;
         if (!mBinding.progressLayout.isContent()) return;
         View focus = getCurrentFocus();
-        if (focus != null && focus != mBinding.desc) return;
+        if (focus != null && focus != mBinding.metaRow) return;   // R39-B：desc 已移除，救援认 metaRow
         // β4 欠账②的正面证据：desc 抢焦监听已删除，**唯一**还会把焦点交给 play 的地方就是这一处，
         // 且它被 `mKeySeen` 闸门挡住——用户按过任何键之后绝不再介入。C 只要看到
         // `FireFlyFocus focusInit gate=keySeen=true` 而没有后续 focusMove，即证明"不再与用户抢焦点"。
@@ -979,6 +1101,20 @@ public class DetailActivity extends BaseActivity {
     }
 
     private void bind() {
+        mBindGen++;
+        final int bindGen = mBindGen;
+        // round29 / 问题3（刘先生「原本的换源容器是不点换源不出现」）：bind 开头强制收起悬浮层并复位标志——
+        // 进详情/换源重绑/换片后 sourceRowWrap **恒为 GONE**、mSourceRowOpen=false；唯一可见路径仍是
+        // 用户点「换源」→ toggleSourceRow（C 报「进详情自动展开」的残留入口就此封死）。
+        // 【R30 勘正】sourceRowWrap 已移回 ScrollView 内容流（覆盖层撤销），复位语义不变：不点恒 gone。
+        mBinding.sourceRowWrap.setVisibility(View.GONE);
+        mSourceRowOpen = false;
+        mSourceOpenScrollY = -1;   // R31 / 项 1：重绑复位连同展开前 scrollY 一起清
+        mWide169Tried = false;     // R97（手测3）：每次 bind 允许一次有界绕缓存重取
+        detachSourceSettle();      // R34：连同稳定回算监听一起摘（旧片回调不得滚新片）
+        setSourceScrollPad(false);   // R37 / 问题①之二：重绑复位底部余量归 0（关闭态不放大可滚域）
+        // 2.2.0-B1（SRS §6.3.2）：发现/缓存链按模式驱动；**不得因缓存命中提前 return**，其后 UI 绑定照常。
+        mOriginalChainStarted = false;
         Vod vod = mVideo;
         // 锁定海报：进入时缓存，换源永不刷新（拍板 11）
         // T-149（拍板 47）：intent 未带图时改用 getBgPic()（横版 vod_pic_slide 优先 → 竖版 vod_pic 裁切 → null 回落锁定海报）；
@@ -999,76 +1135,99 @@ public class DetailActivity extends BaseActivity {
         // 换源重 bind 时旧探测/旧加载的结果一律不得贴到新图上。
         // β26 修 P0：`getPicSlide()` 允许为 null（T-149 语义），而 `ImgUtil.getUrl` 入口无空值防护
         // （内部 `UrlUtil.convert` 后直接 `startsWith`）⇒ 必须在调用点先兜空，别把 null 递进共享工具。
-        Object slideUrl = (vod.getPicSlide() == null || vod.getPicSlide().isEmpty()) ? null : ImgUtil.getUrl(vod.getPicSlide());
-        Object picUrl = (vod.getPic() == null || vod.getPic().isEmpty()) ? null : ImgUtil.getUrl(vod.getPic());
-        DetailBg.pickStart(this, vod, slideUrl, picUrl, (url, tag, ratio) -> {
-            String u = url != null ? url : mPic;
-            boolean slideFirst = DetailBg.TIER_SLIDE.equals(tag) && url != null;
-            boolean wide = DetailBg.isWide(tag) && url != null;
-            Log.d(DetailLog.TAG, "bg pick=" + tag + " ratio=" + ratio);
-            DetailLog.pick(DetailLog.len(vod.getPicSlide()), DetailLog.len(vod.getPic()),
-                    url == null ? "none" : (wide ? "slide" : "pic"));
-            DetailLog.bgSrc(vod.getPicSlide(), vod.getPic(), url == null ? "intent" : (wide ? "slide" : "pic"), tag);
-            loadBg(u != null ? u : mPic, wide, slideFirst);
-        });
+        // —— 2.2.0-B1：以上整段原链构造原样移入 startOriginalBgChain()（内容逐字不变），bind 只留模式分派。
+        // rev3（新 SRS §1.3）→ round25 口径修正（A 裁定，覆盖 SRS「1200ms 从 bind 起算」）：
+        // bind 只做代际重置与文字置前；1200ms 定时器改在**拿到 logoUrl 时**启动/重置（applyTitleLogo 内），
+        // 不再被 bind→API 的 ~1.5s 吃掉（C 真机实测：bind 起算会让发现链 Logo 几乎必超时）。
+        mLogoGen++;
+        mLogoEpoch = BackdropDiscovery.epoch();
+        if (mLogoTimer != null) {
+            mHandler.removeCallbacks(mLogoTimer);
+            mLogoTimer = null;
+        }
+        mLogoStartMs = System.currentTimeMillis();
+        mLogoSettled = false;
+        mLogoTimedOut = false;
+        mBinding.name.setVisibility(View.VISIBLE);
+        mBinding.nameLogo.setVisibility(View.GONE);
+        String mode = Setting.getBackdropMode();
+        // R39-B：片名/年份上提分支外（背景链与元数据链共用同一对键，缓存条目同一份）。
+        String bgName = vod.getName().isEmpty() ? mName : vod.getName();
+        String bgYear = vod.getYear();
+        // R43-A1（TV 计划 beta3，刘先生「数据获取与横版海报设置解耦」）：logoWatch 语义从「仅 tmdb 模式」
+        // 改为「非 off 且有可用 Key」——tmdb/douban 两种横版模式都取 TMDB Logo/元数据；仅 off 不取、布局不变
+        // （变量名沿用＝r39 链断言与既有分支结构零改动面最小）。
+        boolean logoWatch = !BackdropDiscovery.MODE_OFF.equals(mode) && TmdbKeyPool.hasAnyConfigured();
+        if (BackdropDiscovery.MODE_OFF.equals(mode)) {
+            startOriginalBgChain(vod);
+            DetailLog.backdrop(BackdropDiscovery.SRC_NONE, "off", 0, null);
+        } else {
+            BackdropDiscovery.Result cachedHit = BackdropDiscovery.cached(bgName, bgYear);
+            if (cachedHit != null && !cachedHit.url.isEmpty()) {
+                // SRS §6.4：缓存命中补打原链同格式三行再直铺；**不 return**，UI 绑定照常；不启动原链
+                // R39-A3：`cached` 现可返回「只有元数据、无背景」的壳条目（url 空）——背景链按未命中走
+                // （else 分支原链＋发现），元数据面照常直读，两不混淆。
+                logOriginalChainLines(vod);
+                loadBackdrop(ImgUtil.preferGoodHost(cachedHit.url), bgName, bgYear,
+                        BackdropDiscovery.SRC_CACHE, bindGen, 0,
+                        () -> onCachedBackdropFailed(vod, bgName, bgYear, bindGen), cachedHit.logo.isEmpty() ? null : cachedHit.logo,
+                        // R39-A3：cache 层不重写条目，身份字段照抄既有条目（防后续 put 丢字段无从取）
+                        cachedHit.tmdbId, cachedHit.tmdbType, cachedHit.poster.isEmpty() ? null : cachedHit.poster);
+                if (cachedHit.stale) startBackdropDiscovery(vod, bgName, bgYear, bindGen);
+                // R97（手测3）：缓存横图非16:9/未证实＝旧图继续显示（不空白）＋同 bind 一次有界绕缓存重取
+                if (!cachedHit.wide169) startWide169Refresh(bgName, bgYear, cachedHit.url, bindGen);
+                if (logoWatch && !cachedHit.logo.isEmpty()) {
+                    applyTitleLogo(cachedHit.logo, bindGen);   // §1.2：缓存带 logo＝直接加载（round25：1200ms 从发起加载起算）
+                } else if (logoWatch && !cachedHit.stale) {
+                    startLogoFetch(bgName, bgYear, bindGen);   // logo 为空＝允许一次 logo-only 补查（成功走同一 1200ms 闸）
+                }
+            } else {
+                startOriginalBgChain(vod);
+                startBackdropDiscovery(vod, bgName, bgYear, bindGen);
+            }
+        }
         mBinding.name.setText(vod.getName().isEmpty() ? mName : vod.getName());
-        String score = vod.getRemarks();
-        mBinding.score.setVisibility(score.isEmpty() ? View.GONE : View.VISIBLE);
-        mBinding.score.setText(score);
-        mBinding.type.setText(vod.getTypeName());
-        mBinding.type.setVisibility(vod.getTypeName().isEmpty() ? View.GONE : View.VISIBLE);
-        // β33 / 详情页 v2 第四条（刘先生「豆豆 | 片单<修复所有>这个字段要去掉」＝整段去掉，不是清洗）：
-        // 删掉原 `meta.append(getSite().getName())`。该段是**源配置 sites[].name 的原文**（全仓 grep「片单/修复所有/豆豆」
-        // 命中 0；Site#getName 无清洗，仅 Trans.s2t），不是我方调试串，故只能在这里不绑定它。
-        // 连带两处必改（否则出缺陷）：①原写法每段后固定 append(" · ") ⇒ 去源名后尾部悬空分隔符；
-        // ②原代码对 meta **没有 setVisibility** ⇒ 年/地皆空时会留一个 37px 空行。改为"先判非空再加分隔"＋空则 GONE。
-        StringBuilder meta = new StringBuilder();
-        if (!vod.getYear().isEmpty()) meta.append(vod.getYear());
-        if (!vod.getArea().isEmpty()) {
-            if (meta.length() > 0) meta.append(" · ");
-            meta.append(vod.getArea());
+        // R39-B（TV 计划 §2.1.3／§2.1.4，替代 β20/β33/β34 的 credits＋desc 两行绑定与双入口）：
+        // ①元数据复位＝每 bind 清空 TMDB 面，随后**缓存优先同步直灌**（有 meta＝立即渲染不等网络，
+        //   ms=0/host=none）；缺失/版本不符＝一次性补查（stale-while-revalidate：metaStale 只后台静默刷新）；
+        //   R43-A1 解耦后闸＝logoWatch（非 off 且有 Key）——**tmdb/douban 都发起**，仅 off/无 Key 不取；
+        // ②renderMetaRow＝逐字段回落渲染（rating/year/area/genres ← meta，缺则 vod_remarks/typeName/
+        //   year/area；两源皆空项隐藏不空白）；meta/简介/演员/源 credits 全空 ⇒ 入口 GONE 且不可聚焦（不占层）。
+        mMetaJson = null;
+        mMetaId = 0;
+        mMetaType = "";
+        mMetaPoster = "";
+        mMetaFetching = false;
+        if (logoWatch) {
+            BackdropDiscovery.Result mh = BackdropDiscovery.cached(bgName, bgYear);
+            if (mh != null && !mh.meta.isEmpty()) {
+                applyMeta(mh.meta, mh.tmdbId, mh.tmdbType, mh.poster, bindGen, 0, "none");
+                if (mh.metaStale) startMetaFetch(bgName, bgYear, mh.tmdbId, mh.tmdbType, bindGen);
+            } else {
+                startMetaFetch(bgName, bgYear, mh == null ? 0 : mh.tmdbId,
+                        mh == null ? "" : mh.tmdbType, bindGen);
+            }
         }
-        mBinding.meta.setText(meta.toString());
-        mBinding.meta.setVisibility(meta.length() == 0 ? View.GONE : View.VISIBLE);
-        // β20 / T-318：人员行＝导演＋演员合并单行（09 §二「导演：X · 演员：A/B/C…」）；**两者皆空则 GONE 不留空白**。
-        // 演员串源侧常以 "/" 或空格分隔，原样保留不重排（不猜分隔语义）。
-        String director = vod.getDirector();
-        String actor = vod.getActor();
-        StringBuilder credits = new StringBuilder();
-        if (!director.isEmpty()) credits.append(getString(R.string.detail_director)).append(director);
-        if (!actor.isEmpty()) {
-            if (credits.length() > 0) credits.append(" · ");
-            credits.append(getString(R.string.detail_actor)).append(actor);
+        // R43-A5（TV 计划 beta3）：豆瓣评分＝模式解耦数据面（**不需 TMDB Key**）——tmdb/douban 都取，
+        // 仅 off 不取、布局不变；缓存优先直灌（dbRating>0），dbStale＝后台静默刷新；缺＝每 bind 一次补查。
+        mDbRating = 0d;
+        mRatingFetching = false;
+        if (!BackdropDiscovery.MODE_OFF.equals(mode)) {
+            BackdropDiscovery.Result rd = BackdropDiscovery.cached(bgName, bgYear);
+            if (rd != null && rd.dbRating > 0) {
+                mDbRating = rd.dbRating;
+                if (rd.dbStale) startRatingFetch(bgName, bgYear, bindGen);
+            } else {
+                startRatingFetch(bgName, bgYear, bindGen);
+            }
         }
-        mBinding.credits.setText(credits.toString());
-        mBinding.credits.setVisibility(credits.length() == 0 ? View.GONE : View.VISIBLE);
-        // T-180（Round 37）：源侧简介常含字面量 "&nbsp;"（Util.clean:125 只在文本含 "<" 时才还原 HTML，
-        // 无标签的纯实体串被原样返回）→ 显示前把该字面量换成空格；不引 HTML 解析、不处理其它实体。
-        String content = vod.getContent().replace("&nbsp;", " ");
-        mBinding.desc.setText(content);
-        // β20 / T-321：简介为空 ⇒ 整块隐藏**且不可聚焦**（09 §六），层表 layerVisible 按 visibility 自动跳过它。
-        boolean hasDesc = !vod.getContent().isEmpty();
-        mBinding.desc.setVisibility(hasDesc ? View.VISIBLE : View.GONE);
-        mBinding.desc.setFocusable(hasDesc);
-        mBinding.desc.setFocusableInTouchMode(hasDesc);
-        // β34（刘先生拍板「修」）：**双入口、互不干扰**——
-        //  · 有简介（默认态）：credits 不可聚焦也不可点 ⇒ 行为与 beta64 一字不变（入口仍是 desc）；
-        //  · 简介为空且人员非空：credits 接棒成弹层入口，点开的仍是**同一个** showDescDialog（弹层内已带完整导演/演员）。
-        // 「简介为空」的判定口径＝hasDesc（＝`vod.getContent().isEmpty()`）：`Vod#getContent()` 是
-        // `TextUtils.isEmpty(vodContent) ? "" : Util.clean(vodContent)`（Vod.java:209-211）⇒ **永不为 null**，
-        // 空串是该字段的唯一空形态，所以不必再判 null；人员侧同理（getDirector/getActor 也走 TextUtils.isEmpty 兜底）。
-        boolean creditsEntry = credits.length() > 0 && !hasDesc;
-        mBinding.credits.setFocusable(creditsEntry);
-        mBinding.credits.setFocusableInTouchMode(creditsEntry);
-        mBinding.credits.setClickable(creditsEntry);
-        mBinding.credits.setOnClickListener(creditsEntry ? v -> showDescDialog() : null);
-        Log.d(DetailLog.TAG, "desc entry=" + (hasDesc ? "desc" : (creditsEntry ? "credits" : "none"))
-                + " creditsFocusable=" + creditsEntry + " descLen=" + content.length() + " creditsLen=" + credits.length());
-        // β33 / 详情页 v2 第五条（刘先生「导演演员…和下方的内容介绍合并成一个容器」）：
-        // 两子块已由 XML 收进 `descWrap`（credits 改单行＋省略号，完整名单进简介弹层）。
-        // 容器显隐＝**两者皆空才整块 GONE**：只 GONE 子块会留下容器的 marginTop 6dp＝12px 空洞，
-        // 故比照 :967 一带 flagRow「整行控、间距不留空洞」的既有口径补这一行（credits/desc 各自显隐一行未动）。
-        mBinding.descWrap.setVisibility(credits.length() == 0 && !hasDesc ? View.GONE : View.VISIBLE);
+        renderMetaRow(vod);
+        // R43-B（C round42 上报①复核口径）：entry 行追加 key8＋year——year 漂移样本可判「键不同＝合理 miss」；
+        // 只打哈希前 8 位与 year，不打片名/URL/Key。
+        Log.d(DetailLog.TAG, "meta entry=" + (mBinding.metaRow.isFocusable() ? "meta" : "none")
+                + " metaHit=" + (mMetaJson != null ? 1 : 0) + " mode=" + mode
+                + " key8=" + BackdropDiscovery.cacheKey(bgName, bgYear).substring(0, 8)
+                + " year=" + (bgYear == null || bgYear.isEmpty() ? "none" : bgYear));
         // 层级导航：线路行 ≥2 条才显示（v1.8-35）；β20 起标题与行同在一个 flagRow 里，显隐整行控（间距不留空洞）。
         boolean multiFlag = vod.getFlags().size() >= 2;
         mBinding.flagRow.setVisibility(multiFlag ? View.VISIBLE : View.GONE);
@@ -1169,13 +1328,14 @@ public class DetailActivity extends BaseActivity {
 
     private void verifyInitialFocus() {
         if (mInitFocusRescued || mKeySeen || mBinding.play.hasFocus()) return;
-        // 只认"焦点被窗口分配给文字块（desc，或 β34 起接棒的 credits）"这一种缺陷表现，其它焦点状态一律不动。
-        // 补 credits 的理由：无简介片这一层里只有 credits 可聚焦 ⇒ 系统首帧可能把它错当初始焦点，
-        // 那是**同一种缺陷的另一个落点**；只认 desc 会让它落在救援范围外（本行原语义是"救回 play"，不是排除 credits）。
-        if (!mBinding.desc.hasFocus() && !mBinding.credits.hasFocus()) return;
+        // 只认"焦点被窗口分配给文字入口块"这一种缺陷表现（R39-B：原 desc/credits 双形态随两行移除，
+        // 唯一落点改 metaRow），其它焦点状态一律不动（本行原语义是"救回 play"，不是排除入口）。
+        if (!mBinding.metaRow.hasFocus()) return;
         mInitFocusRescued = true;
         if (mBinding.play.requestFocus()) DetailLog.focus("init", mBinding.play.getId());
     }
+
+    // ── 2.2.0-B1 横版背景链──────────────────────────────────────
 
     /**
      * T-184（Round 39）建双层管线，β8 / 海报改各层职责（取图优先级一行未动：{@code Vod.getBgPic()} 横版优先→竖版）：
@@ -1193,7 +1353,266 @@ public class DetailActivity extends BaseActivity {
      * dim/raw 仍按屏上实际两层自算，A/C 复核以"左右亮度比"与真机截图为准（见 round1-poster-design-B.md §五）。
      * 证据行 bgEvidence 由代码自算（缩样采样＋与 drawable 同组的遮罩 α），不依赖真机截图。
      */
+
+    /** 原链（slide→widePic→poster 三级）＝2.1.1 现网逐字搬移；每 bind 最多启动一次（缓存失败补启同闸）。 */
+    private void startOriginalBgChain(Vod vod) {
+        if (mOriginalChainStarted) return;
+        mOriginalChainStarted = true;
+        Object slideUrl = (vod.getPicSlide() == null || vod.getPicSlide().isEmpty()) ? null : ImgUtil.getUrl(vod.getPicSlide());
+        Object picUrl = (vod.getPic() == null || vod.getPic().isEmpty()) ? null : ImgUtil.getUrl(vod.getPic());
+        DetailBg.pickStart(this, vod, slideUrl, picUrl, (url, tag, ratio) -> {
+            String u = url != null ? url : mPic;
+            boolean slideFirst = DetailBg.TIER_SLIDE.equals(tag) && url != null;
+            boolean wide = DetailBg.isWide(tag) && url != null;
+            Log.d(DetailLog.TAG, "bg pick=" + tag + " ratio=" + ratio);
+            DetailLog.pick(DetailLog.len(vod.getPicSlide()), DetailLog.len(vod.getPic()),
+                    url == null ? "none" : (wide ? "slide" : "pic"));
+            DetailLog.bgSrc(vod.getPicSlide(), vod.getPic(), url == null ? "intent" : (wide ? "slide" : "pic"), tag);
+            loadBg(u != null ? u : mPic, wide, slideFirst);
+        });
+    }
+
+    /** SRS §6.4：缓存命中不走原链取图，但要补打原链同格式三行，保证 2.1.1 日志对账口径不缺行。 */
+    private void logOriginalChainLines(Vod vod) {
+        Log.d(DetailLog.TAG, "bg pick=slide ratio=na");
+        DetailLog.pick(DetailLog.len(vod.getPicSlide()), DetailLog.len(vod.getPic()), "slide");
+        DetailLog.bgSrc(vod.getPicSlide(), vod.getPic(), "slide", "slide");
+    }
+
+    /**
+     * R97（手测3）：非16:9 缓存横图的**有界绕缓存重取**——每 bind 一次（mWide169Tried 闸）＋BD 侧同键在飞≤1；
+     * 命中候选（URL 与旧值不同）＝经 loadBackdrop169 严格 16:9 复核：合格→应用＋put 带解码尺寸（RMW 保
+     * meta/logo/poster/评分并刷 w169）；不合格/失败/同 URL＝保旧图不循环、不写负缓存。off 模式不经此分支。
+     */
+    private void startWide169Refresh(String name, String year, String oldUrl, int bindGen) {
+        if (mWide169Tried) return;
+        mWide169Tried = true;
+        BackdropDiscovery.refreshWide169(name, year, BackdropDiscovery.SIZE_TV,
+                (src, url, id, type, poster, logo) -> {
+                    if (isFinishing() || bindGen != mBindGen || url == null || url.isEmpty()
+                            || url.equals(oldUrl)) return;
+                    Log.d(DetailLog.TAG, "bg wide169 refresh fire src=" + src);
+                    loadBackdrop169(ImgUtil.preferGoodHost(url), name, year, src, bindGen,
+                            () -> Log.d(DetailLog.TAG, "bg wide169 keep old src=" + src),
+                            logo, id, type, poster);
+                });
+    }
+
+    /** 启动发现会话；回调全部过四重代际闸（bindGen／token／epoch／isFinishing），不符即 stale 丢弃。 */
+    private void startBackdropDiscovery(Vod vod, String name, String year, int bindGen) {
+        final int epoch = BackdropDiscovery.epoch();
+        final String size = BackdropDiscovery.SIZE_TV;
+        mBgToken = BackdropDiscovery.fetch(name, year, size, bindGen, new BackdropDiscovery.Callback() {
+            @Override
+            public void onHit(int token, String url, String src, String logo,
+                              int id, String type, String posterPath) {
+                if (token != mBgToken || bindGen != mBindGen || epoch != BackdropDiscovery.epoch() || isFinishing()) {
+                    DetailLog.backdrop(src, "stale", 0, url);
+                    return;
+                }
+                // rev3（新 SRS §1.2）：TMDB 命中同带的 Logo 与背景应用解耦——发现即应用；round25 起 1200ms
+                // 从收到 onHit 的此刻起算（A 口径修正）。TMDB 命中但无 Logo＝本片确认无透明标题图：
+                // 直接落 miss 终态行（此时未起定时器，不会与 timeout 双行）。
+                if (BackdropDiscovery.SRC_TMDB.equals(src)) {
+                    if (logo != null && !logo.isEmpty()) applyTitleLogo(logo, bindGen);
+                    else if (bindGen == mBindGen && !mLogoSettled) {
+                        mLogoSettled = true;
+                        DetailLog.backdrop("tmdb_logo", "miss", System.currentTimeMillis() - mLogoStartMs, null);
+                    }
+                }
+                // R39-A3：身份三元组随候选下发（豆瓣层＝0/""/null，写缓存时空值不覆盖）
+                loadBackdrop(url, name, year, src, bindGen, token,
+                        () -> BackdropDiscovery.onImageFailed(bindGen, token), logo, id, type, posterPath);
+            }
+
+            @Override
+            public void onMiss(int token) {
+                // 保持原链；终态 src=none 行由发现器自打，这里不重复（SRS §7）
+            }
+        });
+    }
+
+    /**
+     * rev3（新 SRS §1.1）：mode=tmdb 且有可用 Key 时由 bind 起计时；此方法只发起一次 logo-only 补查
+     * （缓存命中但 logo 为空）。请求异常/无 Logo＝回 null，落 miss 行、保持文字，绝不阻塞背景链。
+     */
+    private void startLogoFetch(String name, String year, int bindGen) {
+        final int logoGen = mLogoGen;
+        BackdropDiscovery.fetchLogo(name, year, logoUrl -> {
+            // R37b / C round36（30s 内重进仍 timeout＝迟到结果被丢弃、未写回）：**写回与显示解耦**——
+            // 结果无论迟到与否都按本次请求的 (name, year) putLogo 读改写（url/src/ts 不动）；
+            // 页面作废只影响“本次显示”，不再浪费这次网络结果。
+            if (logoUrl != null && !logoUrl.isEmpty()) {
+                BackdropDiscovery.putLogo(name, year, logoUrl);
+            }
+            if (logoGen != mLogoGen || bindGen != mBindGen || mLogoEpoch != BackdropDiscovery.epoch() || isFinishing()) {
+                return;   // 已换 bind/超时作废：静默丢弃本次显示，timeout 行由定时器负责
+            }
+            if (logoUrl == null || logoUrl.isEmpty()) {
+                if (bindGen == mBindGen && !mLogoSettled) {
+                    mLogoSettled = true;
+                    DetailLog.backdrop("tmdb_logo", "miss", System.currentTimeMillis() - mLogoStartMs, null);
+                }
+                return;
+            }
+            applyTitleLogo(logoUrl, bindGen);   // R37b：写回已提到回调开头（迟到也写），本处只管显示
+        });
+    }
+
+    /**
+     * round25 修 C-r24-B1（真机阻塞：Logo 永不显示）：pass2/rev3 把 Glide 目标设成 GONE＋wrap_content 的
+     * `nameLogo`，ViewTarget$SizeDeterminer 对 GONE 子视图永不 measure ⇒ 尺寸永不就绪 ⇒ 双回调都不触发（挂起）。
+     * 修复双保险：①加载前 `INVISIBLE`（参与 measure/layout，成功 VISIBLE、失败/超时回 GONE）；
+     * ②{@code override(Target.SIZE_ORIGINAL)}——Glide 对该请求跳过 View 尺寸探测（C javap 5.0.9 实证的首选口径）。
+     * （R31 追加：该 override 改为 detail_logo_max_* 定尺寸框——/original 大图降采样解码，仍跳过 View 探测。）
+     * 时间口径（R43-A1 改版）：3000ms 从**本方法拿到 logoUrl 起算**（定时器在此启动/重置，与发现/底图预算对齐）；
+     * 到点回 GONE、打 timeout 但**不作废 gen**——同 bindGen/epoch 内迟到成功仍显示（state=late_hit）；
+     * 成功闸＝mLogoGen／bindGen／mLogoEpoch／!isFinishing 四重＋未 settled，任何路径不出空白标题。
+     */
+    private void applyTitleLogo(String logoUrl, int bindGen) {
+        if (mLogoSettled || logoUrl == null || logoUrl.isEmpty()) return;
+        final int logoGen = mLogoGen;
+        mLogoStartMs = System.currentTimeMillis();   // 新口径计时起点＝发起加载
+        mBinding.nameLogo.setVisibility(View.INVISIBLE);   // 修复①：可 measure，不再挂起；尚不可见
+        if (mLogoTimer != null) mHandler.removeCallbacks(mLogoTimer);
+        mLogoTimer = () -> {
+            mLogoTimer = null;
+            // R43-A1：到点**不再 mLogoGen++ 作废**——文字标题原地兜底，同 bindGen/epoch 内迟到成功
+            // 仍经 onResourceReady 显示（state=late_hit）；换 bind/页面销毁仍由 bind 处 mLogoGen++ 作废。
+            if (!mLogoSettled) {
+                mLogoTimedOut = true;
+                mBinding.nameLogo.setVisibility(View.GONE);   // 超时回 GONE：不占位、不上 uiautomator 树
+                DetailLog.backdrop("tmdb_logo", "timeout", LOGO_BUDGET_MS, null);
+            }
+        };
+        mHandler.postDelayed(mLogoTimer, LOGO_BUDGET_MS);
+        Glide.with(this).load(ImgUtil.getUrl(logoUrl)).dontTransform()
+                .override(getResources().getDimensionPixelSize(R.dimen.detail_logo_max_width),
+                        getResources().getDimensionPixelSize(R.dimen.detail_logo_max_height))
+                        // 修复②保留（定尺寸 override 同样跳过 View 测量）；R31 追加＝SIZE_ORIGINAL→1152×192 框：
+                        // logo 换 /original 后 AV5 原图 2992×992，全尺寸解码 ≈11MB 不可接受；CENTER_OUTSIDE
+                        // 保宽高比降采样出 ≈1152×382（不裁切），fitCenter 显示 577×192＝恰好命中上限。
+                .listener(new RequestListener<Drawable>() {
+                    @Override
+                    public boolean onLoadFailed(@Nullable GlideException e, Object model, Target<Drawable> target, boolean isFirstResource) {
+                        if (logoGen == mLogoGen && bindGen == mBindGen && !mLogoSettled) {
+                            mLogoSettled = true;
+                            mBinding.nameLogo.setVisibility(View.GONE);
+                            if (!mLogoTimedOut) {   // R43-A1：timeout 行已打的不再补 error（每闸单终态行口径）
+                                DetailLog.backdrop("tmdb_logo", "error", System.currentTimeMillis() - mLogoStartMs, logoUrl);
+                            }
+                        }
+                        return false;   // 失败＝不 setImage，文字标题原地保留
+                    }
+
+                    @Override
+                    public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
+                        if (logoGen != mLogoGen || bindGen != mBindGen || mLogoEpoch != BackdropDiscovery.epoch() || isFinishing()) {
+                            if (logoGen == mLogoGen && !mLogoSettled) {
+                                mLogoSettled = true;
+                                mBinding.nameLogo.setVisibility(View.GONE);
+                                DetailLog.backdrop("tmdb_logo", "stale", System.currentTimeMillis() - mLogoStartMs, logoUrl);
+                            }
+                            return true;   // 拦截 Glide 自动 set，绝不让旧结果贴新片
+                        }
+                        if (mLogoSettled) return true;
+                        mLogoSettled = true;
+                        if (mLogoTimer != null) {
+                            mHandler.removeCallbacks(mLogoTimer);
+                            mLogoTimer = null;
+                        }
+                        mBinding.nameLogo.setImageDrawable(resource);
+                        mBinding.nameLogo.setVisibility(View.VISIBLE);
+                        mBinding.name.setVisibility(View.GONE);
+                        DetailLog.backdrop("tmdb_logo", mLogoTimedOut ? "late_hit" : "hit", System.currentTimeMillis() - mLogoStartMs, logoUrl);
+                        return true;
+                    }
+                })
+                .into(mBinding.nameLogo);
+    }
+
+    /** 后台链入口（发现替换／缓存直铺共用）：登记上下文后走四参 loadBg（slide=true、slideFirst=false）。 */
+    private void loadBackdrop(String resolvedUrl, String name, String year, String src,
+                              int bindGen, int token, Runnable onFail, String logo,
+                              int foundId, String foundType, String foundPoster) {
+        mBgPending = new BgTask(src, resolvedUrl, name, year, bindGen, token, onFail, logo,
+                foundId, foundType, foundPoster, false);
+        loadBg(resolvedUrl, true, false, onFail);
+    }
+
+    /** R97（手测3）：宽 refresh 装载＝同 loadBackdrop 链，另把 require169 闸带进任务复核分支。 */
+    private void loadBackdrop169(String resolvedUrl, String name, String year, String src,
+                                 int bindGen, Runnable onFail, String logo,
+                                 int foundId, String foundType, String foundPoster) {
+        mBgPending = new BgTask(src, resolvedUrl, name, year, bindGen, 0, onFail, logo,
+                foundId, foundType, foundPoster, true);
+        loadBg(resolvedUrl, true, false, onFail);
+    }
+
+    /** SRS §6.3.2＋A 复检修正③：缓存图失败/超时 ⇒ 删该缓存条目＋补启动原链（每 bind 一次）＋启动发现。 */
+    private void onCachedBackdropFailed(Vod vod, String name, String year, int bindGen) {
+        // R39-A3：缓存图失败只摘背景面（dropUrl），**保住同条目 meta/logo/poster**（计划 §三.2 读改写）
+        BackdropDiscovery.dropUrl(name, year);
+        startOriginalBgChain(vod);
+        startBackdropDiscovery(vod, name, year, bindGen);
+    }
+
+    /** 后台链失败统一收口：取消 watchdog、只回调一次 onFail（原链行为完全不进这里）。 */
+    private void failBackdropTask(BgTask task, int gen) {
+        // pass2 修复1：done＝图片已合格应用——watchdog 迟到触发在这里被闸掉（不删缓存、不补原链、不打 timeout）
+        if (task == null || task.failed || task.done || gen != mBgGen) return;
+        task.failed = true;
+        if (BackdropDiscovery.SRC_CACHE.equals(task.src)) {
+            // 发现层的 timeout 行由 BackdropDiscovery.onImageFailed 统一打，这里只补缓存层，避免双行
+            DetailLog.backdrop(task.src, "timeout", System.currentTimeMillis() - task.dispatchMs, task.url);
+        }
+        if (mBgWatchdog != null) {
+            mHandler.removeCallbacks(mBgWatchdog);
+            mBgWatchdog = null;
+        }
+        task.onFail.run();
+    }
+
+    /** R105（round105-B4）：进页等待横版底图——attachEarlyBackdrop 哨兵层（三态切换不隐藏）＋
+     *  centerCrop 装载；同 URL 幂等不重挂；取图失败＝等待层回退品牌动画形态（不留黑屏）。 */
+    private void applyWideWait(String url) {
+        mBinding.progressLayout.setPlainWait(true);
+        if (url.equals(mWaitWideUrl)) return;
+        mWaitWideUrl = url;
+        ImageView iv = new ImageView(this);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        mBinding.progressLayout.attachEarlyBackdrop(iv);
+        Glide.with(iv).load(ImgUtil.preferGoodHost(url)).centerCrop()
+                .listener(new RequestListener<Drawable>() {
+                    @Override
+                    public boolean onLoadFailed(GlideException e, Object model, Target<Drawable> target, boolean isFirstResource) {
+                        runOnUiThread(() -> mBinding.progressLayout.setPlainWait(false));
+                        return false;
+                    }
+
+                    @Override
+                    public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
+                        return false;
+                    }
+                })
+                .into(iv);
+    }
+
     private void loadBg(String url, boolean slide, boolean slideFirst) {
+        loadBg(url, slide, slideFirst, null);
+    }
+
+    private void loadBg(String url, boolean slide, boolean slideFirst, Runnable onImageFail) {
+        // 2.2.0-B1（SRS §6.3.3）：入口首行 mBgGen++（无条件，原链同样作废在途后台结果）；
+        // onImageFail≠null ＝后台链（发现替换/缓存直铺），消费 bind 侧预置的 mBgPending；原链行为零变化。
+        mBgGen++;
+        final int gen = mBgGen;
+        final BgTask task = onImageFail != null ? mBgPending : null;
+        mBgPending = null;
+        if (mBgWatchdog != null) {
+            mHandler.removeCallbacks(mBgWatchdog);
+            mBgWatchdog = null;
+        }
         if (url == null || url.isEmpty()) {
             DetailLog.picLoaded(false);
             DetailLog.bgEvidence("none", "na", "na", "na", -1, -1, -1, "na");
@@ -1233,9 +1652,12 @@ public class DetailActivity extends BaseActivity {
         // Glide5 在 API28+ 默认可能交回 HARDWARE 配置，这里显式禁用（一张海报的内存代价可接受）。
         // T-203A（β1）：走 ImgUtil.getUrl 解析内联鉴权头（@Headers/@Cookie/@Referer/@User-Agent）——
         // 卡片/历史/台标早走这条路，背景此前是裸 load(url)，含标记的源会把鉴权串连同路径一起请求 ⇒ 防盗链必 403。
-        Object model = ImgUtil.getUrl(url);
+        // 2.2.0-B1（SRS §6.3.4）：模型构造改 `getUrl(preferGoodHost(url))`——坏域首发走镜像（β61 入口改写语义），
+        // hostOf 在 `@` 前截停 ⇒ 宏尾巴逐字保留（T12 判据）。
+        Object model = ImgUtil.getUrl(ImgUtil.preferGoodHost(url));
         RequestBuilder<Drawable> request = Glide.with(this).load(model).dontTransform().disallowHardwareConfig();
-        if (slide) {
+        if (slide && task == null) {
+            // 2.2.0-B1：后台链（发现/缓存）不再预铺 fill 层——复核不合格时防坏图先上屏（见 onResourceReady 合格分支）
             request.clone().into(mBinding.bgFill);
         } else {
             // β11：竖版延展层不再单独发起取图，改由主体图解码完成那一刻从**同一张位图**取列（见 onResourceReady）
@@ -1243,6 +1665,11 @@ public class DetailActivity extends BaseActivity {
         request.listener(new RequestListener<Drawable>() {
             @Override
             public boolean onLoadFailed(@Nullable GlideException e, Object model, Target<Drawable> target, boolean isFirstResource) {
+                if (gen != mBgGen) return true;   // 2.2.0-B1（SRS §6.3.3）：旧请求结果直接作废
+                if (task != null) {               // 后台链失败：不触发 onSlideFailed、不重打证据行，只推进下一层/补启原链
+                    failBackdropTask(task, gen);
+                    return true;
+                }
                 DetailLog.picLoaded(false);
                 DetailLog.bgEvidence(slide ? "slide" : "pic", "na", "na", "na", -1, -1, -1, mFillTag);
                 // β25 / T-333：slide 首试失败⇒探测 pic 降级（A 边界②）；widePic/poster 档失败不降级（防循环）。
@@ -1255,18 +1682,80 @@ public class DetailActivity extends BaseActivity {
 
             @Override
             public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
+                if (gen != mBgGen) return true;   // 2.2.0-B1（SRS §6.3.3）：代际不符即丢（防旧图贴新片）
+                if (task != null) {
+                    // SRS §3 硬约束3＋§6.3.3：intrinsic 宽高复核横版门槛（1.3／宽≥800）；不合格拒图（不写缓存、不替换），
+                    // 等同本层图片失败走 onImageFail 推进下一层；合格才取消 watchdog、写缓存（cache 层不重写）、打 hit 行并应用。
+                    int iw = resource.getIntrinsicWidth();
+                    int ih = resource.getIntrinsicHeight();
+                    boolean wide = ih > 0 && iw / (double) ih >= 1.3 && iw >= 800;
+                    // R97（手测3）：宽 refresh 任务另过 16:9 严格闸（解码像素 |iw/ih−16/9|≤0.05）——
+                    // 不合格＝保旧图不应用、不入缓存、不循环（fail 回调为空操作）。
+                    boolean w169 = ih > 0 && Math.abs(iw / (double) ih - 16.0 / 9.0) <= 0.05;
+                    if (!wide || (task.require169 && !w169)) {
+                        failBackdropTask(task, gen);
+                        return true;
+                    }
+                    if (BackdropDiscovery.SRC_CACHE.equals(task.src)) {
+                        DetailLog.backdrop(task.src, "hit", 0, task.url);
+                    } else {
+                        DetailLog.backdrop(task.src, "hit", System.currentTimeMillis() - task.dispatchMs, task.url);
+                        // R39-A3：背景合格应用＝同条目读改写（meta 面保留）＋写入发现身份三元组
+                        BackdropDiscovery.put(task.name, task.year, task.url, task.src, task.logo,
+                                task.foundId, task.foundType, task.foundPoster, iw, ih);   // R97：解码尺寸随写入持久化
+                    }
+                    // pass2 修复1（A 阻塞1）：合格应用＝task 终结——必须立刻摘 watchdog 并置 done，
+                    // 否则 4s 后迟到触发会把已上屏的缓存/发现命中误判为失败（删缓存＋盖回原链，T9/T10 必败）。
+                    task.done = true;
+                    if (mBgWatchdog != null) {
+                        mHandler.removeCallbacks(mBgWatchdog);
+                        mBgWatchdog = null;
+                    }
+                    // R103（round103-2 P0 崩溃根治）：本行旧写法是**无闸别名**——把主体请求
+                    // （into(mBinding.bg)）的 Glide 托管位图直接贴到 bgFill。该请求被下一次
+                    // loadBg 解除、或页面 onTrimMemory/池淘汰回收这张位图时，bgFill 上的引用
+                    // 无人摘除，resume 重绘即 "Canvas: trying to use a recycled bitmap"
+                    // （r100 实证栈：播放页 BACK→详情 resume 重绑，47.415 Glide 新 into 解除
+                    // 旧请求 → 47.583 ImageView.onDraw←BitmapDrawable.draw FATAL）。改法＝给
+                    // bgFill 发**自己的受管请求**：同 model 命中 Glide 活跃资源＝同步零网络零
+                    // 二次解码，位图生命周期归 Glide 按 target 管（解除只摘 bgFill 自己的图，
+                    // 不悬空、也不提前回收仍绑着 view 的位图）。Glide5 纪律：回调内禁 into()，
+                    // 故 post 一帧；带代际＋销毁双闸＝旧代结果不误贴新片。
+                    final Object fillModel = model;
+                    final int fillGen = gen;
+                    mBinding.bgFill.post(() -> {
+                        if (fillGen != mBgGen || isFinishing() || isDestroyed()) return;
+                        try {
+                            Glide.with(DetailActivity.this).load(fillModel).dontTransform()
+                                    .disallowHardwareConfig().into(mBinding.bgFill);
+                        } catch (Throwable ignored) {
+                        }
+                    });
+                }
                 // 主体层（bg）＝竖版整高不裁不放大、右贴边（几何见 activity_detail.xml β8 P1）；横版 ≈16:9 时恰好铺满
                 DetailLog.picLoaded(true);
                 Log.d(DetailLog.TAG, "bg mode=" + (slide ? "slideFit" : "mainHeightRight") + " w=" + resource.getIntrinsicWidth() + " h=" + resource.getIntrinsicHeight());
                 // T-203（β1，C 建议）：解码尺寸与来源留痕，供下轮判"图本来就这么小"还是"被缩小了"
                 DetailLog.bgImg(resource.getIntrinsicWidth(), resource.getIntrinsicHeight(), mBinding.bg.getWidth(), mBinding.bg.getHeight(), dataSource == null ? "na" : dataSource.name());
                 mBgResource = resource;
+                // R93（手测②）：横版合格上屏＝记录当前应用 URL（起播缓冲页同底图数据源）。
+                mBgWideUrl = slide ? nz(url) : "";
                 if (!slide) applyWashFrom(resource);   // β11：与主体层同源＝接缝同值的前提
                 logBgEvidence(resource, slide, mFillTag);
                 return false;
             }
         }).into(mBinding.bg);
+        if (task != null) {
+            // SRS §3：图片 4s watchdog；成功/失败/新 loadBg/onDestroy 均移除（入口已 remove，这里只挂新的）
+            mBgWatchdog = () -> {
+                mBgWatchdog = null;
+                if (gen == mBgGen) failBackdropTask(task, gen);
+            };
+            mHandler.postDelayed(mBgWatchdog, BG_WATCHDOG_MS);
+        }
     }
+
+    private static final long BG_WATCHDOG_MS = 4000L;
 
     /**
      * β25 / T-333：slide 首试**加载失败**的降级（A 边界②）——探测 vod_pic 后打
@@ -1682,7 +2171,8 @@ public class DetailActivity extends BaseActivity {
         mReturnedFromPlayer = true;
         // Round 38 / R2③：改走 startFromDetail（写入 fromDetail 标记）——播放页 BACK 判定"栈下已有详情页"，
         // 只回这张详情页，不再补开第二张。
-        VideoActivity.startFromDetail(this, mKey, mId, mName, mPic, target.getName(), flag.getFlag(), target.getUrl());
+        // R93（手测②）：bgPic＝详情当前已应用横版背景（覆盖播放按钮/选集/换源后点集全部起播路＝play 单点）
+        VideoActivity.startFromDetail(this, mKey, mId, mName, mPic, target.getName(), flag.getFlag(), target.getUrl(), mBgWideUrl);
     }
 
     /**
@@ -1775,17 +2265,89 @@ public class DetailActivity extends BaseActivity {
         }
         mSourceRowAdapter.setAll(mSourceList);
         // β33 / 详情页 v2 第一条：显隐改对**容器** `sourceRowWrap` 下（"源不显示时也不要出现换源文字"⇒ 标题与列表同进同退）。
+        // R27b / round27 追加令（P0）：本容器已移出 ScrollView 改**底部悬浮覆盖层**⇒ 此处首项取焦不再触发
+        // ScrollView 自动滚动，展开/收起前后标题/meta/简介/按钮/flag/episode 各块 bounds **逐项不变**（id 与层路由未动）。
+        // 【R30 勘正】覆盖层已撤销回内容流（episodeRow 之下）：展开后页面高度增加，首卡取焦允许整体下翻（刘先生明确要求）；层路由不变。
+        mSourceOpenScrollY = mBinding.scroll.getScrollY();   // R31 / 项 1：收起回位锚点
+        setSourceScrollPad(true);   // R37 / 问题①之二：展开态才加底部可滚余量（收起归 0）
         mBinding.sourceRowWrap.setVisibility(View.VISIBLE);
         mSourceRowOpen = true;
+        // R30 / 项 8（刘先生「换源展开选中＝红色实心漏斗」）：与列表显形同步换 ic_vod_filter_on＋红 tint。
+        mBinding.source.setImageResource(R.drawable.ic_vod_filter_on);
+        mBinding.source.setImageTintList(ContextCompat.getColorStateList(this, R.color.detail_state_active));
         // item= ＝名单里字段完整（站点对象非空且站点名非空）的条数；count≠item 即说明有降级卡在渲染
         Log.d(DetailLog.TAG, "source row open count=" + mSourceList.size() + " item=" + countRenderable()
                 + " cur=" + currentSourceName() + " expanded=true switched=none");
-        mBinding.sourceRow.post(() -> {
+        attachSourceSettle();   // R34：先挂稳定回算，再走 post（首帧即便只量到半截高，终帧布局回调会补滚到位）
+        final int settleGen = mBindGen;
+        mBinding.sourceRowWrap.post(() -> {
+            // R32 / FAIL① 修（C beta9 实测 scrollDelta 恒 −586＝恰等于 paddingTop 586px）：beta9 的 delta 把
+            // 「父坐标 wrap.getBottom()（内容系，不含 ScrollView padding 偏移）」与「scrollY＋视口高（屏幕系）」相减，
+            // 坐标系混算恒偏 −paddingTop ⇒ 永不补滚。改 **getLocationInWindow 同系相减**（抽至
+            // sourceScrollOverflow()）：delta＝(容器屏底＋16dp gap) − ScrollView 屏底，>0 即溢出量。顺序也改为
+            // **先整体滚到位、再取焦首卡**（容器已完整可见 ⇒ 取焦滚动＝0，与 smoothScrollBy 不打架）；
+            // 配合 paddingBottom 32dp 扩可滚域。
+            if (!mSourceRowOpen || settleGen != mBindGen) return;   // R34：快速收起/重绑后的旧 post 作废
+            int delta = sourceScrollOverflow();
+            if (delta > 0) mBinding.scroll.smoothScrollBy(0, delta);
+            Log.d(DetailLog.TAG, "source row open scrollDelta=" + delta + " scrollY=" + mBinding.scroll.getScrollY());
             RecyclerView.ViewHolder h = mBinding.sourceRow.findViewHolderForAdapterPosition(0);
             boolean first = h != null && h.itemView.requestFocus();
             Log.d(DetailLog.TAG, "source row focusFirst=" + first
                     + " via=" + (h == null ? "noHolder" : "itemView"));
         });
+    }
+
+    /**
+     * R37 / 问题①之二：ScrollView 底部可滚余量**只在展开态挂**（收起/重绑归 0），
+     * 关闭态可滚域恢复 beta9 账面（焦点下移不会多滚出空白）；展开态余量账与 R32 静态版等值（32dp＝64px）。
+     */
+    private void setSourceScrollPad(boolean open) {
+        int bottom = open ? getResources().getDimensionPixelSize(R.dimen.detail_source_scroll_pad) : 0;
+        if (mBinding.scroll.getPaddingBottom() != bottom) {
+            mBinding.scroll.setPadding(mBinding.scroll.getPaddingLeft(), mBinding.scroll.getPaddingTop(),
+                    mBinding.scroll.getPaddingRight(), bottom);
+        }
+    }
+
+    /**
+     * R34：窗口同系剩余溢出量（>0＝还需向下滚的像素；每次按**当前**屏幕坐标重算＝幂等，重复回调不会过滚）。
+     */
+    private int sourceScrollOverflow() {
+        int gap = getResources().getDimensionPixelSize(R.dimen.detail_source_scroll_gap);
+        int[] wrap = new int[2];
+        int[] view = new int[2];
+        mBinding.sourceRowWrap.getLocationInWindow(wrap);
+        mBinding.scroll.getLocationInWindow(view);
+        return wrap[1] + mBinding.sourceRowWrap.getHeight() + gap - (view[1] + mBinding.scroll.getHeight());
+    }
+
+    /**
+     * R34 / FAIL①：换源容器展开的「布局稳定回算」挂接——sourceRowWrap 每次 layout 变化（首帧 ≈46px→终态 ≈96px）
+     * 都重算剩余溢出并补滚＋留痕；收起、重绑（mBindGen 变化）即自摘，同一展开只挂一个监听实例。
+     */
+    private void attachSourceSettle() {
+        detachSourceSettle();
+        mSourceSettleGen = mBindGen;
+        mSourceSettle = (v, l, top, r, b, ol, ot, or, ob) -> {
+            if (!mSourceRowOpen || mSourceSettleGen != mBindGen) {
+                detachSourceSettle();
+                return;
+            }
+            Log.d(DetailLog.TAG, "source row settle h=" + (b - top)
+                    + " gridH=" + mBinding.sourceRow.getHeight());
+            int delta = sourceScrollOverflow();
+            if (delta > 0) mBinding.scroll.smoothScrollBy(0, delta);
+            Log.d(DetailLog.TAG, "source row open scrollDelta=" + delta + " scrollY=" + mBinding.scroll.getScrollY());
+        };
+        mBinding.sourceRowWrap.addOnLayoutChangeListener(mSourceSettle);
+    }
+
+    private void detachSourceSettle() {
+        if (mSourceSettle != null) {
+            mBinding.sourceRowWrap.removeOnLayoutChangeListener(mSourceSettle);
+            mSourceSettle = null;
+        }
     }
 
     /** 收起换源列表（BACK 或再点按钮）：焦点回「换源」按钮，**不动当前源**（判据②③）。 */
@@ -1794,61 +2356,364 @@ public class DetailActivity extends BaseActivity {
         // 故 :490 routeLeftRight / :773 layerEntry / :792 layerOf / :1582 focusFirst 这些**按实例取行**的引用不需要改。
         mBinding.sourceRowWrap.setVisibility(View.GONE);
         mSourceRowOpen = false;
+        detachSourceSettle();   // R34：收起即摘稳定回算，防残留回调在回位/重绑后再滚
+        // R30 / 项 8：收起回常态＝空心漏斗 ic_detail_source_idle＋默认 tint（与 XML 初值一致）。
+        mBinding.source.setImageResource(R.drawable.ic_detail_source_idle);
+        mBinding.source.setImageTintList(ContextCompat.getColorStateList(this, R.color.detail_button_text));
+        // R31 / 项 1（刘先生「收起不残留滚动偏移」）：先回展开前 scrollY 再回焦 source（source 在上部，回焦不自滚）。
+        // R32 / FAIL①配套：日志给实测两端值（from＝收起即时 scrollY，to＝展开前锚点）；未发生滚动时 restored=false
+        // 语义明确（from==to 即无需回位），不再只报布尔。
+        int curY = mBinding.scroll.getScrollY();
+        int anchor = mSourceOpenScrollY;
+        boolean restored = false;
+        // R37 / 问题①之三（A 初判成立）：收起时若展开的 smoothScrollBy 动画在途，OverScroller 后续帧会覆盖
+        // scrollTo ⇒ 先 `smoothScrollBy(0, 0)` 就地中止（新 scroller abortAnimation 即停），再归零动态底
+        // padding、回锚点；layout 之后 post 复核一次 scrollY（只补一次，不循环）。
+        mBinding.scroll.smoothScrollBy(0, 0);
+        setSourceScrollPad(false);
+        if (anchor >= 0 && mBinding.scroll.getScrollY() != anchor) {
+            mBinding.scroll.scrollTo(0, anchor);
+            restored = true;
+        }
+        mSourceOpenScrollY = -1;
+        Log.d(DetailLog.TAG, "source row scrollRestored=" + restored + " from=" + curY + " to=" + anchor);
+        final int closeGen = mBindGen;
+        final int wantY = Math.max(anchor, 0);
+        mBinding.scroll.post(() -> {
+            if (closeGen == mBindGen && !mSourceRowOpen && mBinding.scroll.getScrollY() != wantY) {
+                mBinding.scroll.scrollTo(0, wantY);
+                Log.d(DetailLog.TAG, "source row close scrollYFixed=" + mBinding.scroll.getScrollY());
+            }
+        });
         boolean back = mBinding.source.requestFocus();
         Log.d(DetailLog.TAG, "source row closed focusBack=" + back + " from=" + from + " switched=none");
     }
 
     /**
-     * β20 / T-321：简介全文弹层（09 §六/§九.3＝居中卡片、可滚动、BACK 关闭回焦点）。
-     * 宿主用 MaterialAlertDialog（β19/T-315 已统一去紫＋胶囊圆角，不新建第二套弹窗风格）；
-     * 内容视图 dialog_detail_desc.xml＝ScrollView＋全文 TextView（12.5sp、行距 1.7）。
-     * **展开/关闭都不触发任何切源切集**；关闭（BACK 或点外面）在 dismiss 监听里把焦点交回简介并留痕。
-     * 简介为空时入口本身已 GONE/不可聚焦（bind 控），这里再守一道空串。
+     * 3.0.0-beta1 / R39-B（TV 计划 §2.1.3，替代 β20/T-321 简介全文弹层）：「影片介绍」弹窗。
+     * 宿主仍是 MaterialAlertDialog（β19/T-315 统一主题＋leanback dialog_corner_radius 16dp 容器圆角）；
+     * 内容＝dialog_detail_desc.xml（标题→完整元数据行→导演→演员表横滑（头像 w185 circleCrop/首字圆占位）
+     * →完整影片介绍），全部**先显示缓存/源数据**，TMDB 元数据迟到经 applyMeta→fillMetaDialog 逐字段刷新
+     * （bindGen 代际防串片）。**打开/关闭不触发切源/切集/预览**；BACK 关闭焦点回 #metaRow 入口。
+     * 早退判据＝弹窗无任何可渲染内容（元数据/简介/演员/源 credits 全空）——与入口可聚焦判据同源。
      */
-    private void showDescDialog() {
+    private void showMetaDialog() {
         if (mDescDialogOpen || mVideo == null) return;
-        String content = mVideo.getContent().replace("&nbsp;", " ");
-        // β33 / 详情页 v2 第五条后半（刘先生「在点内容介绍的点开弹窗里，增加导演和演员的完整字段」）：
-        // 页面上的 credits 已收成 1 行＋省略号 ⇒ 全量名单只能在弹层里给。拼接口径与 bind() 的人员行**逐字一致**
-        // （同一对资源 detail_director/detail_actor、同样以 " · " 连接、同样不重排源侧分隔符）；
-        // 数据走 Vod#getDirector/#getActor＝getter 层已清洗 UGC 宏（β54/T-332），无新增请求、无数据缺口。
-        String director = mVideo.getDirector();
-        String actor = mVideo.getActor();
-        StringBuilder head = new StringBuilder();
-        if (!director.isEmpty()) head.append(getString(R.string.detail_director)).append(director);
-        if (!actor.isEmpty()) {
-            if (head.length() > 0) head.append(" · ");
-            head.append(getString(R.string.detail_actor)).append(actor);
-        }
-        // β34（刘先生拍板「修」）：早退判据从「简介为空」改成「**简介与人员都为空**」——
-        // 无简介片现在由 credits 开这个弹层，若仍按 content.isEmpty() 早退，点了等于没反应＝入口失效，
-        // 正是本批要修的那条缺陷。此处属"入口能开"的必要条件，**弹层内容与排版一行未改**。
-        if (content.isEmpty() && head.length() == 0) return;
-        // §六③ (a) 案：人员段在前＋空一行＋简介全文；无人员时与改前逐字相同（不留前导空行）；
-        // 无简介时（credits 入口那条路）只出人员段，不留尾空行。
-        String full;
-        if (content.isEmpty()) {
-            full = head.toString();
-        } else {
-            full = head.length() == 0 ? content : head.append("\n\n").append(content).toString();
-        }
+        if (!dialogContentPresent(mVideo, parseMeta())) return;
         DialogDetailDescBinding vb = DialogDetailDescBinding.inflate(getLayoutInflater());
-        vb.descFull.setText(full);
+        mMetaVb = vb;
+        fillMetaDialog(vb);
         androidx.appcompat.app.AlertDialog dialog =
                 new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setView(vb.getRoot()).create();
         dialog.setOnDismissListener(d -> {
             mDescDialogOpen = false;
-            // β34：BACK 关窗后焦点回"本次的入口"——有简介回 desc（与改前逐字相同），
-            // 简介为空时 desc 是 GONE（requestFocus 必失败）⇒ 回接棒的 credits，否则焦点掉回页面顶层。
-            View entry = mBinding.desc.getVisibility() == View.VISIBLE && mBinding.desc.isFocusable()
-                    ? mBinding.desc : mBinding.credits;
-            boolean back = entry.requestFocus();
-            Log.d(DetailLog.TAG, "desc dialog closed focusBack=" + back
-                    + " entry=" + (entry == mBinding.desc ? "desc" : "credits") + " len=" + full.length());
+            mMetaDialog = null;
+            mMetaVb = null;
+            // R39-B：关窗回焦＝本次入口 metaRow（层表 L_META，focusStep 直接持焦）
+            boolean back = mBinding.metaRow.requestFocus();
+            Log.d(DetailLog.TAG, "meta dialog closed focusBack=" + back
+                    + " metaHit=" + (mMetaJson != null ? 1 : 0));
         });
         mDescDialogOpen = true;
-        Log.d(DetailLog.TAG, "desc dialog open len=" + full.length());
+        mMetaDialog = dialog;
+        Log.d(DetailLog.TAG, "meta dialog open metaHit=" + (mMetaJson != null ? 1 : 0)
+                + " cast=" + (mCastAdapter.getItemCount()));
         dialog.show();
+    }
+
+    /** 弹窗内容填充（开窗即调一次；元数据迟到 applyMeta 再调一次——同一绑定视图逐字段刷新，不重建窗）。 */
+    private void fillMetaDialog(DialogDetailDescBinding vb) {
+        Vod vod = mVideo;
+        if (vod == null) return;
+        JSONObject meta = parseMeta();
+        String siteTitle = !vod.getName().isEmpty() ? vod.getName() : (mName == null ? "" : mName);
+        String title = !siteTitle.isEmpty() ? siteTitle : (meta == null ? "" : meta.optString("title", ""));
+        vb.dlgTitle.setText(title);
+        // R89（β24·R7）：弹窗元信息段＝与详情行同口径同顺序（唯一串单源 MetaRow）；
+        // 站点名保留为段尾附加项（β33 口径），旧「★+豆瓣文字+年+区+型+总集数+remarks」拼串退役＝改版非放宽。
+        String bgName = vod.getName().isEmpty() ? mName : vod.getName();
+        boolean off = BackdropDiscovery.MODE_OFF.equals(Setting.getBackdropMode());
+        BackdropDiscovery.Result rd = off ? null : BackdropDiscovery.cached(bgName, vod.getYear());
+        MetaRow.Data md = MetaRow.from(this, rd, vod.getYear(), vod.getArea(), vod.getTypeName(), vod.getRemarks(), 0, off);
+        if (mDbRating > 0) md.doubanRating = mDbRating;
+        CharSequence line = MetaRow.detailLine(this, md, ResUtil.sp2px(14));
+        // R93（手测①）：旧 new StringBuilder(line) 拷贝只取 toString＝BadgeSpan（DynamicDrawableSpan）
+        // 全被摊平成 \\uFFFC 纯文本＝弹窗徽标消失根因。改 SpannableStringBuilder 保 Span 续接站点名。
+        SpannableStringBuilder mt = new SpannableStringBuilder(line);
+        Site site = vod.getSite();
+        metaPart(mt, site == null ? "" : nz(site.getName()));   // 站点仅入弹窗（β33 主界面去源名口径不变）
+        vb.dlgMeta.setText(mt);
+        vb.dlgMeta.setVisibility(mt.length() == 0 ? View.GONE : View.VISIBLE);
+        // 导演行：TMDB credits.crew 优先，回落 vod.getDirector()
+        String director = meta == null ? "" : joinJsonArray(meta.optJSONArray("director"));
+        if (director.isEmpty()) director = nz(vod.getDirector());
+        vb.dlgDirector.setText(director.isEmpty() ? "" : getString(R.string.detail_director) + director);
+        vb.dlgDirector.setVisibility(director.isEmpty() ? View.GONE : View.VISIBLE);
+        // 演员表：TMDB cast 有＝头像横滑；无＝**完整源文本**（导演/主演合并一行，不空白）
+        JSONArray cast = meta == null ? null : meta.optJSONArray("cast");
+        if (cast != null && cast.length() > 0) {
+            if (vb.castRow.getAdapter() == null) {
+                vb.castRow.setHorizontalSpacing(ResUtil.dp2px(8));
+                vb.castRow.setRowHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
+                vb.castRow.setAdapter(mCastAdapter);
+            }
+            mCastAdapter.setCast(cast);
+            vb.dlgCastTitle.setVisibility(View.VISIBLE);
+            vb.castRow.setVisibility(View.VISIBLE);
+            vb.dlgCastFallback.setVisibility(View.GONE);
+        } else {
+            mCastAdapter.setCast(null);   // R39-B：无 TMDB cast＝清残卡（弹窗不显示上一片演员）
+            vb.dlgCastTitle.setVisibility(View.GONE);
+            vb.castRow.setVisibility(View.GONE);
+            StringBuilder head = new StringBuilder();
+            String actor = nz(vod.getActor());
+            if (!actor.isEmpty()) head.append(getString(R.string.detail_actor)).append(actor);
+            vb.dlgCastFallback.setText(head);
+            vb.dlgCastFallback.setVisibility(head.length() == 0 ? View.GONE : View.VISIBLE);
+        }
+        // 完整介绍：TMDB overview 优先，回落 vod_content（T-180 "&nbsp;" 清洗口径不变），全文不截断
+        String overview = meta == null ? "" : nz(meta.optString("overview", ""));
+        if (overview.isEmpty()) overview = nz(vod.getContent()).replace("&nbsp;", " ");
+        boolean hasOv = !overview.isEmpty();
+        vb.dlgOverviewTitle.setVisibility(hasOv ? View.VISIBLE : View.GONE);
+        vb.descFull.setText(overview);
+        vb.descFull.setVisibility(hasOv ? View.VISIBLE : View.GONE);
+    }
+
+    /** 点演员看人物简介（计划 §2.1.3）：fetchPerson 缓存/1800ms 预算；失败/超时仅保留姓名（占位文案清除）。 */
+    private void showPersonDialog(int personId, String name) {
+        mPersonGen++;
+        final int gen = mPersonGen;
+        final long start = System.currentTimeMillis();
+        DialogDetailPersonBinding pb = DialogDetailPersonBinding.inflate(getLayoutInflater());
+        pb.personName.setText(name);
+        // R43-A4（刘先生命名口径「只留演员姓名、不显示饰演角色」）：人物弹窗角色行同样不显示（资源保留不复用）
+        pb.personRole.setVisibility(View.GONE);
+        pb.personBio.setText(getString(R.string.detail_person_loading));
+        if (mPersonDialog != null && mPersonDialog.isShowing()) mPersonDialog.dismiss();
+        androidx.appcompat.app.AlertDialog dialog =
+                new com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setView(pb.getRoot()).create();
+        dialog.setOnDismissListener(d -> {
+            mPersonGen++;
+            if (mPersonDialog == dialog) mPersonDialog = null;
+        });
+        mPersonDialog = dialog;
+        dialog.show();
+        BackdropDiscovery.fetchPerson(personId, bio -> {
+            if (gen != mPersonGen || isFinishing()) return;   // 关窗/重开即作废
+            pb.personBio.setText(bio == null || bio.isEmpty() ? "" : bio);
+            DetailLog.metaPerson(bio == null ? "miss" : "hit", System.currentTimeMillis() - start,
+                    bio == null ? 0 : bio.length());
+        });
+    }
+
+    /** 弹窗是否有可渲染内容（＝入口可聚焦判据，计划 §2.1.3：三者全空入口不聚焦不占层）。 */
+    private boolean dialogContentPresent(Vod vod, JSONObject meta) {
+        if (meta != null && (meta.has("overview") || meta.has("cast") || meta.has("rating")
+                || meta.has("genres") || meta.has("director") || meta.has("year") || meta.has("area"))) {
+            return true;
+        }
+        return !nz(vod.getContent()).isEmpty() || !nz(vod.getDirector()).isEmpty() || !nz(vod.getActor()).isEmpty();
+    }
+
+    /**
+     * R89（β24·R7）：元信息全面改版（详情页单行口径，弹窗同串）——
+     * {@code [TMDB徽标] TMDB评分 · [豆瓣徽标] 豆瓣评分 · 上映年份 · 中文地区 · 中文类型 · 集数/已完结 · 时长(仅电影)}；
+     * 旧「备注评分+★+type+年区」四段分列渲染整体退役（随需求修订非放宽：数据面只增不减，取消项＝分辨率/
+     * 源备注标签按规格不再上屏）。逐字段回退＝设置优先序缓存→另一项→源侧→隐藏；off 设置＝仅源侧字段。
+     * bind 直调＋applyMeta 迟到重调沿 R39-B。
+     */
+    private void renderMetaRow(Vod vod) {
+        JSONObject meta = parseMeta();
+        String bgName = vod.getName().isEmpty() ? mName : vod.getName();
+        boolean off = BackdropDiscovery.MODE_OFF.equals(Setting.getBackdropMode());
+        BackdropDiscovery.Result rd = off ? null : BackdropDiscovery.cached(bgName, vod.getYear());
+        MetaRow.Data md = MetaRow.from(this, rd, vod.getYear(), vod.getArea(), vod.getTypeName(), vod.getRemarks(), 0, off);
+        if (mDbRating > 0) md.doubanRating = mDbRating;   // 本 bind 实时评分优先（缓存迟到窗口的现值）
+        CharSequence line = MetaRow.detailLine(this, md, ResUtil.sp2px(14));
+        mBinding.meta.setText(line);
+        mBinding.meta.setVisibility(line.length() == 0 ? View.GONE : View.VISIBLE);
+        mBinding.score.setVisibility(View.GONE);
+        mBinding.tmdbScore.setVisibility(View.GONE);
+        mBinding.type.setVisibility(View.GONE);
+        // 入口显隐/可聚焦（计划 §2.1.3）：弹窗有内容才可聚焦；整行空且入口无效 ⇒ GONE 不占层。
+        boolean entry = dialogContentPresent(vod, meta);
+        mBinding.metaRow.setFocusable(entry);
+        mBinding.metaRow.setFocusableInTouchMode(entry);
+        mBinding.metaRow.setClickable(entry);
+        mBinding.metaRow.setVisibility(line.length() > 0 || entry ? View.VISIBLE : View.GONE);
+    }
+
+    /** R39-B：入口行聚焦态＝整行文字加粗（替代旧 desc 聚焦加粗；失焦还原，T-326 去按钮化观感延续）。 */
+    private void setMetaRowBold(boolean bold) {
+        android.graphics.Typeface tf = android.graphics.Typeface.create(
+                mBinding.meta.getTypeface(), bold ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+        mBinding.score.setTypeface(tf);
+        mBinding.tmdbScore.setTypeface(tf);
+        mBinding.type.setTypeface(tf);
+        mBinding.meta.setTypeface(tf);
+        mBinding.metaMore.setTypeface(tf);
+    }
+
+    private JSONObject parseMeta() {
+        if (mMetaJson == null || mMetaJson.isEmpty()) return null;
+        try {
+            return new JSONObject(mMetaJson);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s;
+    }
+
+    private static void metaPart(SpannableStringBuilder sb, String part) {
+        if (part == null || part.isEmpty()) return;
+        if (sb.length() > 0) sb.append(" \u00b7 ");
+        sb.append(part);
+    }
+
+    private static String joinJsonArray(JSONArray arr) {
+        if (arr == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < arr.length(); i++) {
+            String s = arr.optString(i, "");
+            if (s.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(" / ");
+            sb.append(s);
+        }
+        return sb.toString();
+    }
+
+    /** R39-B：元数据补查发起（每 bind 一次闸）；回调＝**写回在守卫之前（迟到也写，同 R37b putLogo 纪律）**。 */
+    private void startMetaFetch(String name, String year, int knownId, String knownType, int bindGen) {
+        if (mMetaFetching) return;
+        mMetaFetching = true;
+        final long start = System.currentTimeMillis();
+        // R43-B（C round42 上报①）：补查发起行带 key8/year/mode——year 漂移（2026/空）可直接对账键差
+        Log.d(DetailLog.TAG, "meta fetch key8=" + BackdropDiscovery.cacheKey(name, year).substring(0, 8)
+                + " year=" + (year == null || year.isEmpty() ? "none" : year)
+                + " mode=" + Setting.getBackdropMode());
+        BackdropDiscovery.fetchMeta(name, year, knownId, knownType, (metaJson, id, type, poster, state) -> {
+            if (metaJson != null && !metaJson.isEmpty()) {
+                BackdropDiscovery.putMeta(name, year, id, type, poster, metaJson);   // 守卫之前：迟到也写
+                Log.d(DetailLog.TAG, "meta write key8=" + BackdropDiscovery.cacheKey(name, year).substring(0, 8)
+                        + " len=" + metaJson.length());   // R43-B：写回行（不打片名/值）
+            }
+            long ms = System.currentTimeMillis() - start;
+            if (!"hit".equals(state)) {
+                DetailLog.meta(state, ms, "api.tmdb.org", 0);
+                // 计划 §2.1.2 回落账：TMDB 不可用/无内容＝逐字段回落现有源（renderMetaRow 已按缺省渲染）
+                DetailLog.meta("fallback", 0, "source", 0);
+                return;
+            }
+            if (bindGen != mBindGen || metaJson == null || metaJson.isEmpty() || isFinishing()) {
+                return;   // 页面作废＝本次显示不刷新（写回已完成，下次进入缓存直出）
+            }
+            applyMeta(metaJson, id, type, poster, bindGen, ms, "api.tmdb.org");
+        });
+    }
+
+    /**
+     * R43-A5：豆瓣评分补查发起（每 bind 一次闸）；回调＝**写回在守卫之前（迟到也写，同 R37b/R39 纪律）**，
+     * 显示闸＝bindGen/isFinishing；成功后行与在途弹窗即时刷新（fillMetaDialog 逐字段重灌同 applyMeta 口径）。
+     */
+    private void startRatingFetch(String name, String year, int bindGen) {
+        if (mRatingFetching) return;
+        mRatingFetching = true;
+        BackdropDiscovery.fetchDoubanRating(name, year, rating -> {
+            if (rating > 0) {
+                BackdropDiscovery.putDoubanRating(name, year, rating);   // 守卫之前：迟到也写
+            }
+            if (bindGen != mBindGen || rating <= 0 || isFinishing()) return;   // 页面作废＝显示不刷新（写回已完成）
+            mDbRating = rating;
+            if (mVideo == null) return;
+            renderMetaRow(mVideo);
+            if (mDescDialogOpen && mMetaVb != null) fillMetaDialog(mMetaVb);
+        });
+    }
+
+    /** R39-B：元数据入位（缓存直灌 ms=0/host=none；网络 ms=实测/host=api.tmdb.org）＋行/弹窗即时刷新。 */
+    private void applyMeta(String metaJson, int id, String type, String poster, int bindGen, long ms, String host) {
+        mMetaJson = metaJson;
+        mMetaId = id;
+        mMetaType = type;
+        mMetaPoster = poster;
+        DetailLog.meta("hit", ms, host, metaJson.length());
+        if (bindGen != mBindGen || mVideo == null || isFinishing()) return;
+        renderMetaRow(mVideo);
+        if (mDescDialogOpen && mMetaVb != null) fillMetaDialog(mMetaVb);   // 弹窗在途＝逐字段刷新
+    }
+
+    /**
+     * R39-B（计划 §2.1.3）：演员横滑卡适配器——圆形头像（w185＋Glide circleCrop，磁盘缓存复用）、
+     * 姓名（R43-A4：不再显示「饰 角色」行）；无头像＝首字圆占位（shape_cast_avatar）；
+     * 点卡＝人物简介子层（showPersonDialog）。R43-A3（刘先生命名口径「去掉整卡圆底，聚焦只在圆形头像外画框」）：
+     * 根容器**不再挂 selector_detail_pill 底**；焦点环＝castFocusRing（shape_cast_focus_ring 椭圆描边，
+     * 仅套头像 64dp 框、不含姓名文字），随 itemView 持焦显隐；复用回收时先按当前持焦态复位。
+     */
+    private class CastAdapter extends RecyclerView.Adapter<CastAdapter.Holder> {
+        private final List<JSONObject> mItems = new ArrayList<>();
+
+        void setCast(JSONArray cast) {
+            mItems.clear();
+            if (cast != null) {
+                for (int i = 0; i < cast.length(); i++) {
+                    JSONObject o = cast.optJSONObject(i);
+                    if (o != null) mItems.add(o);
+                }
+            }
+            notifyDataSetChanged();
+        }
+
+        @Override
+        public int getItemCount() {
+            return mItems.size();
+        }
+
+        @NonNull
+        @Override
+        public Holder onCreateViewHolder(@NonNull ViewGroup group, int viewType) {
+            return new Holder(AdapterDetailCastBinding.inflate(
+                    LayoutInflater.from(group.getContext()), group, false));
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull Holder h, int position) {
+            JSONObject o = mItems.get(position);
+            String name = nz(o.optString("name", ""));
+            h.vb.castName.setText(name);
+            h.vb.castName.setVisibility(name.isEmpty() ? View.GONE : View.VISIBLE);
+            h.vb.castFocusRing.setVisibility(h.itemView.hasFocus() ? View.VISIBLE : View.GONE);   // R43-A3 回收复位
+            h.vb.castInitial.setText(name.isEmpty() ? "?" : name.substring(0, 1));
+            h.vb.castInitial.setVisibility(View.VISIBLE);
+            String profile = nz(o.optString("profile", ""));
+            if (profile.isEmpty()) {
+                h.vb.castAvatar.setImageDrawable(null);
+            } else {
+                Glide.with(h.itemView.getContext())
+                        .load(TmdbMeta.avatarUrl(profile))
+                        .transform(new com.bumptech.glide.load.resource.bitmap.CircleCrop())
+                        .into(h.vb.castAvatar);
+            }
+            final int pid = o.optInt("id", 0);
+            // R43-A3：聚焦/选中＝只点亮头像外圈描边（不包文字）
+            h.itemView.setOnFocusChangeListener((v, focused) ->
+                    h.vb.castFocusRing.setVisibility(focused ? View.VISIBLE : View.GONE));
+            h.itemView.setOnClickListener(v -> {
+                if (pid > 0) showPersonDialog(pid, name);
+            });
+        }
+
+        class Holder extends RecyclerView.ViewHolder {
+            final AdapterDetailCastBinding vb;
+
+            Holder(AdapterDetailCastBinding b) {
+                super(b.getRoot());
+                vb = b;
+            }
+        }
     }
 
     /** 弹窗跳过原因的可读串（only＝单站点、none＝搜索无结果、loading＝名单还没回）。 */
@@ -1886,6 +2751,10 @@ public class DetailActivity extends BaseActivity {
             mPic = mPic == null || mPic.isEmpty() ? target.getPic() : mPic;
         }
         mBinding.progressLayout.showProgress();
+        // R105（round105-B4）：换源等待形态——前源已应用横版（mBgWideUrl 非空）＝保留既有底图层
+        // 透出＋轮转点（等待层转透明隐 LOGO）；未应用横版＝复位品牌动画形态（黑底＋LOGO，防上轮
+        // plain 态残留；bind 后由内容层自然覆盖）。
+        mBinding.progressLayout.setPlainWait(!mBgWideUrl.isEmpty());
         mViewModel.detailContent(mKey, mId);
     }
 
@@ -2054,7 +2923,8 @@ public class DetailActivity extends BaseActivity {
      *  · **不碰** `main/res/values/styles.xml` 的 `@style{Player}` 的 resize_mode（公共层，改了连带手机包）；
      *  · **不碰** bg / bgFill / PosterWash（β41 冻结链）与 scrim 遮罩层。
      * scale = min(视图宽/内容宽, 视图高/内容高)；rotation 90/270 时显示宽高互换；像素宽高比计入显示宽。
-     * 日志 `preview aspect=WxH view=WxH scale=… mode=fit`（C 用它量比例：aspect 与 view 两组的宽高比一致即未拉伸）。
+     * 日志 `preview aspect=WxH view=WxH scale=… mode=fit … align=top`（C 用它量比例：aspect 与 view 两组的宽高比一致即未拉伸；R39-C 起预览框贴顶，新增 fitH=等比框高）。
+     * R39-C：等比 fit 不变（不拉伸不裁切），垂直改**贴屏幕顶边**（多出的留边只留底部，水平仍居中）；bg/bgFill/PosterWash/scrim 与淡入取消逻辑一行未动。
      */
     private void applyPreviewFit() {
         TextureView view = mBinding.preview;
@@ -2086,11 +2956,18 @@ public class DetailActivity extends BaseActivity {
         mPreviewMatrix.reset();
         mPreviewMatrix.postScale(fw * scale / vw, fh * scale / vh, vw / 2f, vh / 2f);
         if (rot != 0) mPreviewMatrix.postRotate(rot, vw / 2f, vh / 2f);
+        // R39-C（A 补料 round39，刘先生「点播预览贴屏幕顶边」）：fit 框**顶对齐**——
+        // 上述两式都以视图中心为基准（旋转 0/90/180/270 后外接框恒居中于视图中心），等比框
+        // bw×bh（bh≤vh）整体上移 (vh−bh)/2 即贴视图顶边＝屏幕顶（preview 为 match_parent 覆盖层），
+        // 多余留边只落底部；水平仍居中（dx=0）。scale 由高度受限时 dy=0，天然等价原居中效果。
+        float bh = dh * scale;
+        mPreviewMatrix.postTranslate(0f, (bh - vh) / 2f);
         view.setTransform(mPreviewMatrix);
         Log.d(DetailLog.TAG, "preview aspect=" + Math.round(dw) + "x" + Math.round(dh) + " view=" + vw + "x" + vh
                 + " scale=" + String.format(java.util.Locale.US, "%.3f", scale) + " mode=fit"
                 + " frame=" + Math.round(fw) + "x" + Math.round(fh)
-                + " rotation=" + rot + " par=" + String.format(java.util.Locale.US, "%.3f", size.pixelWidthHeightRatio));
+                + " rotation=" + rot + " par=" + String.format(java.util.Locale.US, "%.3f", size.pixelWidthHeightRatio)
+                + " align=top fitH=" + Math.round(bh));
     }
 
     /** media3 给的是**未施加**的旋转角；归一到 [0,360) 以便与 90/270 比较。 */
@@ -2185,7 +3062,11 @@ public class DetailActivity extends BaseActivity {
 
     private void checkKeep() {
         boolean exist = Keep.find(historyKey()) != null;
+        // R30 / 项 8（刘先生「收藏选中＝实心星＋红色」）：图＝实心星（原逻辑不变），选中态叠加
+        // detail_state_active（浅/深成对 token）红 tint；未选中回 XML 默认 detail_button_text。收藏数据零改动。
         mBinding.keep.setImageResource(exist ? R.drawable.ic_detail_keep_on : R.drawable.ic_detail_keep_off);
+        mBinding.keep.setImageTintList(ContextCompat.getColorStateList(
+                this, exist ? R.color.detail_state_active : R.color.detail_button_text));
     }
 
     @Override
@@ -2252,6 +3133,19 @@ public class DetailActivity extends BaseActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        // 2.2.0-B1（SRS §6.3.4-4）：销毁即作废全部在途代际并摘除 4s watchdog
+        mBindGen++;
+        mBgGen++;
+        // rev3（新 SRS §1.3）：Logo 链同步作废——定时器摘除、代际 ++（在途 Glide 结果凭此丢弃）
+        mLogoGen++;
+        if (mLogoTimer != null) {
+            mHandler.removeCallbacks(mLogoTimer);
+            mLogoTimer = null;
+        }
+        if (mBgWatchdog != null) {
+            mHandler.removeCallbacks(mBgWatchdog);
+            mBgWatchdog = null;
+        }
         mPreviewToken++;
         if (mPreviewPending != null) mHandler.removeCallbacks(mPreviewPending);
         // β8 / 海报：页面销毁后 80ms 兜底那条不能再回来贴图（后台线程那边另有 isDestroyed 双闸）
@@ -2305,9 +3199,12 @@ public class DetailActivity extends BaseActivity {
                 Log.d(DetailLog.TAG, "source row pick pos=" + pos + " site=" + name
                         + " current=" + current + " count=" + items.size() + " autoSwitch=false");
                 if (pos < 0 || pos >= items.size()) return;
-                // 选中才切源（判据④），切源走 β16 那条既有链：重建线路/集数并尽力保持当前集（keepEpisode=hit|miss）
-                switchSource(pos);
+                // 选中才切源（判据④），切源走 β16 那条既有链：重建线路/集数并尽力保持当前集（keepEpisode=hit|miss）。
+                // R37 / 问题①之一（A 初判成立，刘先生「关换源后位置不对、空出很多」）：**先收起回位、再切源**——
+                // switchSource 触发的重绑走 bind() 复位会把 mSourceOpenScrollY 清成 −1，closeSourceRow 后行就
+                // 拿不到锚点不回位，页面停在展开滚动位（46/121）留底部大片空白。换源保集语义与时机不受此换序影响。
                 closeSourceRow("pick");
+                switchSource(pos);
             });
         }
 

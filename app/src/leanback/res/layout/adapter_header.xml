@@ -7,12 +7,16 @@
      行距同步收紧见 HomeActivity 的 setVerticalSpacing（16dp→10dp），合计每行约省 47px。
      β21 / T-330（刘先生「改小的继续观看、我的收藏，两段文字需要加大一号」）：14sp → **16sp**，
      推导墨迹 ≈26→30px（16×2×1.0≈32 行盒内墨迹，实测订正）；本卡 wrap_content ⇒ 标题块行高随字盒自动长，
-     不会出现"字大了行没变"；行间距 10dp 不动（那是行与行之间，非标题行高）。 -->
+     不会出现"字大了行没变"；行间距 10dp 不动（那是行与行之间，非标题行高）。
+    R84（⑧）：elevation 12dp＝绘制层级抬到下方海报卡之上——卡选中 1.10× 底缘锚定上探（竖版 310px
+    卡上探 ≈31px）不再压盖标题文字（V 层级方案＝不增行距，与③「第二排露 20–40px」首屏账互不冲突）；
+    全站行标题单源（继续观看/站点推荐等同款）。 -->
 <com.google.android.material.textview.MaterialTextView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/text"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
+    android:elevation="12dp"
     android:textColor="?android:attr/textColorPrimary"
     android:textSize="16sp"
     tools:text="@string/home_recommend" />

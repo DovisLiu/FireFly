@@ -85,16 +85,19 @@ public class App extends Application implements Application.ActivityLifecycleCal
         Notify.createChannel();
         registerActivityLifecycleCallbacks(this);
         // β61 / TV-04：坏域名表冷启动预热（同一条例外保护的后台路）。渲染路径只读内存，靠这次读盘恢复上次的判定。
-        com.firefly.tv.utils.Task.execute(com.firefly.tv.utils.ImgUtil::warmBadHosts);
     }
 
     // 外观模式：0 跟随系统 / 1 浅色 / 2 深色（AppCompatDelegate 全局生效）
-    // TV 设备无系统深色开关，"跟随系统"默认按深色处理（2026-10-04 刘先生拍板）
+    // R78（§12）：TV（LEANBACK）恒定深色——无论历史 theme_mode 0/1/2 一律 MODE_NIGHT_YES；
+    // 设置页外观行已移除，TV 侧不再读写该存储（旧值保留不迁移）。手机端行为逐字沿旧。
     private void applyThemeMode() {
-        int mode = com.firefly.tv.setting.Setting.getThemeMode();
         boolean leanback = getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
-        // TV 端尊重用户选择：仅"跟随系统"时默认深色（TV 无系统深色开关）；浅色/深色设置持久生效
-        androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(mode == com.firefly.tv.setting.Setting.MODE_LIGHT ? androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO : mode == com.firefly.tv.setting.Setting.MODE_SYSTEM ? (leanback ? androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES : androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM) : androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES);
+        if (leanback) {
+            androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES);
+            return;
+        }
+        int mode = com.firefly.tv.setting.Setting.getThemeMode();
+        androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(mode == com.firefly.tv.setting.Setting.MODE_LIGHT ? androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO : mode == com.firefly.tv.setting.Setting.MODE_SYSTEM ? androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM : androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES);
     }
 
     @Override

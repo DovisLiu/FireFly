@@ -14,12 +14,13 @@ import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.splashscreen.SplashScreen;
 import androidx.leanback.widget.ArrayObjectAdapter;
 import androidx.leanback.widget.FocusHighlight;
+import androidx.leanback.widget.BaseGridView;
 import androidx.leanback.widget.HorizontalGridView;
 import androidx.leanback.widget.ItemBridgeAdapter;
 import androidx.leanback.widget.ListRow;
+import androidx.leanback.widget.ObjectAdapter;
 import androidx.leanback.widget.OnChildViewHolderSelectedListener;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.RecyclerView;
@@ -36,6 +37,7 @@ import com.firefly.tv.bean.Cache;
 import com.firefly.tv.bean.Config;
 import com.firefly.tv.bean.FavLog;
 import com.firefly.tv.bean.Func;
+import com.firefly.tv.bean.EpisodeOrder;
 import com.firefly.tv.bean.History;
 import com.firefly.tv.bean.HomeResult;
 import com.firefly.tv.bean.Keep;
@@ -54,12 +56,18 @@ import com.firefly.tv.impl.ConfigListener;
 import com.firefly.tv.impl.SiteListener;
 import com.firefly.tv.model.SiteViewModel;
 import com.firefly.tv.player.extractor.Source;
+import com.firefly.tv.setting.Setting;
+import com.firefly.tv.utils.BackdropDiscovery;
 import com.firefly.tv.server.Server;
 import com.firefly.tv.service.DLNARendererService;
 import com.firefly.tv.service.PlaybackService;
 import com.firefly.tv.ui.adapter.BaseDiffCallback;
 import com.firefly.tv.ui.base.BaseActivity;
+import com.firefly.tv.ui.base.VodTag;
 import com.firefly.tv.ui.custom.CustomRowPresenter;
+import com.firefly.tv.ui.custom.HomeHero;
+import com.firefly.tv.ui.custom.HomeHeroView;
+import com.firefly.tv.ui.custom.LogoFit;
 import com.firefly.tv.ui.custom.CustomSelector;
 import com.firefly.tv.ui.custom.NavDelegate;
 import com.firefly.tv.ui.custom.NavOverlay;
@@ -67,6 +75,7 @@ import com.firefly.tv.ui.custom.TopNavView;
 import com.firefly.tv.ui.dialog.SiteDialog;
 import com.firefly.tv.ui.presenter.FuncPresenter;
 import com.firefly.tv.ui.presenter.HeaderPresenter;
+import com.firefly.tv.ui.presenter.HomeHeroPresenter;
 import com.firefly.tv.ui.presenter.HistoryPresenter;
 import com.firefly.tv.ui.presenter.KeepPresenter;
 import com.firefly.tv.ui.presenter.ProgressPresenter;
@@ -102,7 +111,7 @@ import android.view.View;
 // 这样选中仓库后仍走本页 getCallback()（showContent/Notify），保住首页刷新语义；
 // 未实现该接口的页面会走 openHistory 里的 fallback（VodConfig.load + 三个刷新事件），不会再像
 // 早期 HistoryDialog 那样强制转型崩，也不会静默无反应（两路都有日志留痕）。
-public class HomeActivity extends BaseActivity implements SiteListener, ConfigListener, TopNavView.OnNavListener, VodPresenter.OnClickListener, HistoryPresenter.OnClickListener, KeepPresenter.OnClickListener {
+public class HomeActivity extends BaseActivity implements SiteListener, ConfigListener, TopNavView.OnNavListener, VodPresenter.OnClickListener, HistoryPresenter.OnClickListener, KeepPresenter.OnClickListener, HomeHeroPresenter.OnClickListener {
 
     private ActivityHomeBinding mBinding;
     private ArrayObjectAdapter mHistoryAdapter;
@@ -118,6 +127,11 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
     private boolean mFirstContentShown; // T-152：首次内容加载后强制显示浮层（覆盖数据刷新期 position 瞬态 conceal）
     private long mIgnoreConcealUntil;   // T-152：初始化抑制窗口截止时间（此期间忽略位置联动 conceal）
     private boolean mLeavingHome;       // T-188-c：onPause 置真，onResume 消费 ⇒ 本次恢复是"从别的页面返回"
+    // R105（round105-B5）：离开首页时的内容卡身份（name+site+id；无身份焦点＝全 null 走原口径）
+    private String mLeaveName;
+    private String mLeaveSite;
+    private String mLeaveId;
+    private boolean mLeaveFromHero;   // R118（round118-项①）：离页来源分区＝hero 小横卡源只回 hero、ListRow 竖卡源只回竖卡（不互抢）
     // β47 / 新3：T-188-c 的 `mHomeBackAbsorbed`（回首页后第一次 BACK 只归位不退出）已整条删除——
     // 它是刘先生"要按三次才弹退出框"里被吞掉的第二下。字段、置位、日志字段、消费分支四处一起清，不留半截。
     // β7 / ②根治（组③「从点播 BACK 回首页第一把 UP 不稳」）：归位改成**有界多次钉**。
@@ -165,14 +179,34 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        SplashScreen.installSplashScreen(this);
+        // R107（手测追加③）：AndroidX SplashScreen install 退役（库在 API<31 把 icon 塞进圆形容器
+        // ＝TV 真机圆底根因）；起始窗画面＝Theme.Splash 静态 windowBackground（黑＋25% 横版 LOGO），
+        // App 首帧由 activity_home splash 承接层同位同尺接续。
         super.onCreate(savedInstanceState);
+        // R111（round111-项①）：v9 手测「进应用后的 LOGO 仍存在」＝v8/v9 删 install 后疏漏——
+        // Android 9 无 post-splash 主题切换，Theme.Splash 的 windowBackground（含 LOGO 图层）
+        // 在 Activity 运行期一直是窗口背景，内容透明区下透出大 LOGO。修＝运行期把窗口背景
+        // 切回页面底色（bg_page 随日/夜＝Theme.Base colorBackground）；manifest 起始窗主题
+        // 与 splash 覆盖层/endSplash 链不动＝系统起始窗仍展示黑＋25% LOGO。
+        getWindow().setBackgroundDrawableResource(R.color.bg_page);
     }
 
     @Override
     protected void initView(Bundle savedInstanceState) {
+        mInitAt = System.currentTimeMillis();   // R103（round103-6）：首屏阶段日志基准
         mResult = Result.empty();
-        mBinding.splash.animate().alpha(0f).setStartDelay(800).setDuration(400).withEndAction(() -> mBinding.splash.setVisibility(View.GONE)).start();
+        // R105（round105-C11）：承接层 LOGO 宽＝屏宽 25%（与 BrandWaitView 同位置同尺寸，
+        // 系统起始窗→App 首帧视觉连续）；R109（round109-项③）：图含透明画布边＝按不透明
+        // bbox 放图，可见内容宽恒＝视图宽（与起始窗静帧/等待层同口径）。
+        android.view.ViewGroup.LayoutParams slp = mBinding.splashLogo.getLayoutParams();
+        slp.width = getResources().getDisplayMetrics().widthPixels / 4;
+        slp.height = slp.width * 9 / 16;
+        mBinding.splashLogo.setLayoutParams(slp);
+        LogoFit.apply(mBinding.splashLogo, slp.width);
+        // R109（round109-项④）：固定 800ms＋400ms 淡出整条退役＝淡出会压在首页内容上（LOGO 被
+        // 带进首页）。splash 覆盖层只做「系统起始窗→等待层」静态交接：等待层首帧落位（post 一帧）
+        // 或 showContent 即整层 GONE（黑底对黑底零闪），不再新增任何淡入淡出。
+        mBinding.progressLayout.post(this::endSplash);
         mClock = Clock.create(mBinding.navBar.clock);
         mBinding.progressLayout.showProgress();
         PermissionUtil.requestNotify(this);
@@ -187,6 +221,12 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
         setNav();
         setLogo();
         setOverlay();
+        // R111（round111-项③）：刘先生拍板恢复 round103-6 首屏解耦原时序——「先出历史/空推荐、
+        // 过一会才刷站点推荐」观感差。initView 末尾的本地直出块（getHistory/getKeep/
+        // logSections("first-paint")/showContent(false)＋stage=local 账）整删；恢复＝等待页
+        // （BrandWaitView 品牌动画）持续展示到 VodConfig/jar/WebView 配置回调（success/error）
+        // 才 showContent，站点推荐随首屏一起出（深链消费＝showContent(true) 原时序）。
+        // 保留：firstscreen stage=config ok/err 阶段账（C 对锚）、feed 有界自愈、endSplash 链。
     }
 
     // 浮层导航（刘先生拍板；Round 10：浮层纯覆盖，内容不再平移）
@@ -254,7 +294,7 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
         selector.addPresenter(Integer.class, new HeaderPresenter());
         selector.addPresenter(String.class, new ProgressPresenter());
         selector.addPresenter(Vod.class, new VodPresenter(this, Style.list()));
-        selector.addPresenter(ListRow.class, new CustomRowPresenter(16), VodPresenter.class);
+        selector.addPresenter(ListRow.class, new CustomRowPresenter(16, FocusHighlight.ZOOM_FACTOR_NONE), VodPresenter.class);   // R78（§9）：行级聚焦缩放退役＝统一「底缘固定 1.10×」在 Holder
         selector.addPresenter(ListRow.class, new CustomRowPresenter(16), FuncPresenter.class);
         // T-186 根因（A 裁定 §一：真因是 presenter 注册缺失，不是 Keep 里的 null）：
         // getKeep() 于 :394 用 new ArrayObjectAdapter(new KeepPresenter(this)) 造「我的收藏」行塞进本网格，
@@ -276,15 +316,27 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
         // 换源态不是独立成因：两态共用同一个 keep 按钮（:189 单绑定）与同一个 toggleKeep，
         // Keep.type 也不进 presenter 选择（只用于 DAO 的 WHERE type=0/1 过滤），详见交付回报第 2 条。
         // 档位取与推荐行同款 CustomRowPresenter(16)：KeepPresenter 用的就是 adapter_vod_rect 竖版海报卡。
-        selector.addPresenter(ListRow.class, new CustomRowPresenter(16), KeepPresenter.class);
-        selector.addPresenter(ListRow.class, new CustomRowPresenter(16, FocusHighlight.ZOOM_FACTOR_SMALL, HorizontalGridView.FOCUS_SCROLL_ALIGNED), HistoryPresenter.class);
+        selector.addPresenter(ListRow.class, new CustomRowPresenter(16, FocusHighlight.ZOOM_FACTOR_NONE), KeepPresenter.class);   // R93（手测⑥ 审计）：收藏行同病同修（海报卡走 Holder 1.05）
+        selector.addPresenter(ListRow.class, new CustomRowPresenter(16, FocusHighlight.ZOOM_FACTOR_NONE, HorizontalGridView.FOCUS_SCROLL_ALIGNED), HistoryPresenter.class);   // R78（§9）：同上
+        // R47（TV 3.0.0-beta5）：首页轮播行（v4 三图走马灯）——HomeHero 唯一实例恒挂 index 0，
+        // 横版海报=off／轮播=关／来源空＝不挂（联动收口见 refreshHero）；被挂起来源的原行由 getHistory/getKeep 互斥隐藏。
+        selector.addPresenter(HomeHero.class, new HomeHeroPresenter(this));
         // A 裁定 §一要求的「改后有 presenter」正向证据：注册表建好即自证一次；
         // 与 CustomSelector 的反向证据（err=NoPresenter 不再出现）配对，C 真机 dump 两个字段任一即可判定。
         Log.d("FireFlyFav", "registered rows=ListRow{Vod|Func|Keep|History} keep=ListRow->KeepPresenter");
         mBinding.recycler.setAdapter(new ItemBridgeAdapter(mAdapter = new ArrayObjectAdapter(selector)));
         // β19 / T-308 同步紧凑：行标题 24sp→14sp 后标题行盒自己收了约 27px，若行与行之间仍留 16dp，
         // 视觉上就是刘先生说的「字小了、行还那么高」⇒ 行距 16dp→10dp（≈20px），与标题一起收约 47px/行。
-        mBinding.recycler.setVerticalSpacing(ResUtil.dp2px(10));
+        // R84（③）：10dp→6dp（≈12px）＝「轮播与下方容器间多余空档」收拢主闸——首屏账（density 2，
+        // hero 612＋s1 12＋标题 44＋s2 12＋行1 [310+52]＋s3 12＝1054）⇒ 第二排海报头露出 26px ∈20–40 ✓；
+        // ⑧由标题 elevation 承载（行距不因此回涨）。
+        // R89（β24·R5）：6dp→5dp（10px）＝配合 hero 306→321dp 的新首屏账——行1 底 1072（距屏底 8px
+        // ∈8–12）、第二排顶 1082＞屏底＝露头 0px（历史态验收口径）；行距不区分态，推荐态行1 同账。
+        mBinding.recycler.setVerticalSpacing(ResUtil.dp2px(5));
+        // R68（手测④）：轮播边列选中卡向屏心外放大≈18px，放行 RV padding/child 裁剪（TV 列表通行口径）；
+        mBinding.recycler.setClipChildren(false);
+        mBinding.recycler.setClipToPadding(false);
+        com.firefly.tv.ui.custom.RatingWatch.attach(mBinding.recycler);   // R93（手测⑦）：首页推荐/历史/收藏行评分预刷新
     }
 
     private void setViewModel() {
@@ -299,7 +351,9 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
             addVideo(mResult = result);
             HomeResult.put(result);
             Cache.clear().put(result);
+            refreshHero();   // R47：推荐数据到位后同步轮播（历史/收藏源到达时由 getHistory/getKeep 各自再同步）
             if (focusOnPlaceholder) transferFocusFromPlaceholder();
+            recRecover(result);   // R103（round103-3）：空结果（TLS reset 等）＝有界自愈排程；非空即清零
         });
     }
 
@@ -308,13 +362,12 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
         // 标题与行按数据有无动态插拔（规格 §3.1：无内容整行隐藏），顺序=历史→收藏→推荐
     }
 
-    /** 标题插入位置：紧跟前一个有内容的区块之后（历史→收藏→推荐固定顺序） */
+    /** R78（§1）：标题插入位置——首页收藏容器退役后仅剩 历史→推荐 两级锚（历史⇒heroOffset；推荐⇒历史之后）。 */
     private int titleIndexFor(int titleRes) {
-        int before = titleRes == R.string.home_history ? -1 : titleRes == R.string.home_keep ? R.string.home_history : R.string.home_keep;
-        if (before == -1) return 0;
-        int anchor = mAdapter.indexOf(before);
-        if (anchor < 0 && titleRes == R.string.home_recommend) anchor = mAdapter.indexOf(R.string.home_history);
-        if (anchor < 0) return 0;
+        // R47：轮播恒占 index 0 ⇒ 无锚点时的落位从 0 改为「轮播之后」（heroOffset）
+        if (titleRes == R.string.home_history) return heroOffset();
+        int anchor = mAdapter.indexOf(R.string.home_history);
+        if (anchor < 0) return heroOffset();
         int idx = anchor + 1;
         if (idx < mAdapter.size() && mAdapter.get(idx) instanceof ListRow) idx++;
         return idx;
@@ -336,20 +389,95 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
         return new Callback() {
             @Override
             public void success() {
+                // R103（round103-6）阶段账；R111（项③）恢复原时序＝本回调是首屏唯一放开口
+                Log.d("FireFlyHome", "firstscreen stage=config ok ms=" + (System.currentTimeMillis() - mInitAt));
                 showContent();
             }
 
             @Override
             public void error(String msg) {
+                Log.d("FireFlyHome", "firstscreen stage=config err ms=" + (System.currentTimeMillis() - mInitAt));
                 Notify.show(msg);
                 showContent();
             }
         };
     }
 
+    // ── R103（round103-3）推荐 feed 有界自愈 ─────────────────────────────────────
+    // C r99 实证：TLS reset 后 observer 收到 error→Result.empty()，addVideo 早退＝rec=0
+    // 固化到重进为止。有界重试：空结果排程（单飞不叠）、指数退避 4→8→16→32s 封顶、
+    // 4 次即弃（此后只认手动刷新）；配置 VOD 事件到达即清零（整链本来就会重驱）；
+    // 重发走静默 homeContent＝不拆已装行不清已有数据；页面销毁摘除。账行前缀
+    // `home rec recover`＝C 可逐次核对。
+    private long mInitAt;                       // R103（round103-6）首屏计时基准
+    private Intent mIntentShown;                // R103（round103-6）同一 intent 实例只消费一次
+    private static final int REC_RETRY_MAX = 4;
+    private static final long REC_RETRY_BASE_MS = 4000L;   // delay = base << (n-1)＝4/8/16/32s 封顶
+    private int mRecAttempts;
+    private Runnable mRecRetry;
+    private final android.os.Handler mRecHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+
+    private void recRecover(Result result) {
+        boolean empty = result == null || result.getList().isEmpty();
+        if (!empty) {
+            if (mRecRetry != null || mRecAttempts > 0) {
+                Log.d("FireFlyHome", "home rec recover stop ok=true attempts=" + mRecAttempts);
+            }
+            cancelRecRetry();
+            return;
+        }
+        if (mRecRetry != null) return;                     // 单飞：等待期不叠排
+        if (mRecAttempts >= REC_RETRY_MAX) {
+            Log.d("FireFlyHome", "home rec recover give up attempts=" + mRecAttempts);
+            return;                                        // 封顶不再排＝禁风暴
+        }
+        final int n = ++mRecAttempts;
+        long delay = REC_RETRY_BASE_MS << (n - 1);
+        Log.d("FireFlyHome", "home rec recover schedule attempt=" + n + "/" + REC_RETRY_MAX + " delayMs=" + delay);
+        mRecRetry = () -> {
+            mRecRetry = null;
+            if (isFinishing() || isDestroyed()) return;
+            if (VodConfig.get().getSites().isEmpty()) {
+                Log.d("FireFlyHome", "home rec recover fire skip n=" + n + " reason=site-not-ready");
+                return;   // 配置未就绪＝不烧网，VOD 事件整链重驱时预算已清零
+            }
+            Log.d("FireFlyHome", "home rec recover fire n=" + n + " api=homeContent");
+            mViewModel.homeContent();                      // 静默补拉：不动 adapter 现状
+        };
+        mRecHandler.postDelayed(mRecRetry, delay);
+    }
+
+    private void cancelRecRetry() {
+        mRecAttempts = 0;
+        if (mRecRetry != null) {
+            mRecHandler.removeCallbacks(mRecRetry);
+            mRecRetry = null;
+        }
+    }
+
     private void showContent() {
+        showContent(true);
+    }
+
+    /** R109（round109-项④）：结束起始窗承接层＝幂等整层隐藏（无淡出）。等待层首帧落位
+     *  （initView 的 progressLayout.post）与一切 showContent 路径都必须先经过这里，
+     *  杜绝 LOGO 覆盖层残留在首页内容上方或在其上淡出。 */
+    private void endSplash() {
+        if (mBinding.splash.getVisibility() != View.GONE) {
+            mBinding.splash.animate().cancel();
+            mBinding.splash.setAlpha(1f);
+            mBinding.splash.setVisibility(View.GONE);
+        }
+    }
+
+    private void showContent(boolean consumeIntent) {
+        endSplash();   // R109（项④）：内容就绪＝承接层立退（黑底静帧对黑底等待层，零闪零跳）
         mBinding.progressLayout.showContent();
-        checkAction(getIntent());
+        if (consumeIntent && getIntent() != mIntentShown) {
+            mIntentShown = getIntent();
+            checkAction(mIntentShown);
+        }   // R103（round103-6）：首屏解耦后 showContent 多路重入（first-paint＋config 回调＋BACK），
+            // intent 身份闸＝同一次深链至多消费一次（onNewIntent 直调路不受影响）
         setFocus();
         // T-152（问题 2 续修，C beta4 实测：3 次冷启动菜单栏始终隐藏、焦点空）：数据加载完成后强制 show()，
         // 覆盖数据刷新期 RecyclerView 选中位置瞬态回调触发的 conceal；仅首次内容加载做（之后恢复位置联动语义）
@@ -387,6 +515,70 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
         });
     }
 
+    // R60（刘先生手测②③，beta10 真机）：容器重复/标题丢失根治——行装配从「标题相邻假设」改为
+    // **按 presenter 身份幂等重建**（dropSection 不分位置清掉本区标题与全部旧行，孤行/残行不可能存活），
+    // 每条改路收尾打一行审计账 `home adapter titles=[..] rows=N size=M`，C 可用其断言不变量：
+    // 轮播=历史 ⇒ [history 区不挂] keep 区恰一次 recommend 区恰一次；轮播=收藏 ⇒ 反之；关/横版=off ⇒ 三区各恰一次。
+
+    /** R60：撤销某区块的全部残留（标题 int 重复出现＋该行适配器实例的任意 ListRow，不分相邻位置）。
+     *  行只可能包着「插入当时的 mHistory/mKeepAdapter」，且 renew 必先过 drop（见 getHistory 次序）⇒
+     *  适配器实例身份即区块身份，孤行/残行无从漏网。 */
+    private void dropSection(int titleRes, ArrayObjectAdapter rowAdapter) {
+        for (int i = mAdapter.size() - 1; i >= 0; i--) {
+            Object o = mAdapter.get(i);
+            boolean hit = (o instanceof Integer && (Integer) o == titleRes)
+                    || (rowAdapter != null && o instanceof ListRow
+                        && ((ListRow) o).getAdapter() == rowAdapter);
+            if (hit) mAdapter.removeItems(i, 1);
+        }
+    }
+
+    /** R80（①）：推荐轮播接管＝「推荐」标题与其后全部多排行整段幂等摘除（recommend 恒为尾段，
+     *  hero/history 在前⇒removeItems(ti, end) 即全量）；addVideo 与 refreshHero 双路同调＝实时收敛
+     *  [Hero(推荐), 历史行]，重复切换（推荐↔历史↔关）无残标题无孤行。锚随改版＝收紧非放宽。 */
+    private void dropRecommendSection() {
+        int ti = mAdapter.indexOf(R.string.home_recommend);
+        if (ti >= 0) mAdapter.removeItems(ti, mAdapter.size() - ti);
+    }
+
+    /** R68 三态矩阵审计账 **R78（§1）改版**——轮播=推荐⇒[history]（推荐进轮播不再单挂）／
+     *  轮播=历史⇒[recommend]／关或横版=off⇒[history,recommend]；收藏标题清零＝keep 恒 0；
+     *  C 用 mode+titles+hist/keep/rec 断言矩阵终态（行标题各恰一次）。 */
+    private void logSections(String from) {
+        String mode = Setting.getHomeHeroMode();
+        if (!heroEnabled()) mode = "off(forced)";
+        StringBuilder t = new StringBuilder();
+        int hist = 0, keep = 0, rec = 0;
+        for (int i = 0; i < mAdapter.size(); i++) {
+            Object o = mAdapter.get(i);
+            if (o instanceof Integer) {
+                int id = (Integer) o;
+                if (id == R.string.home_history) { t.append(t.length() > 0 ? ",history" : "history"); hist++; }
+                else if (id == R.string.home_keep) { t.append(t.length() > 0 ? ",keep" : "keep"); keep++; }
+                else { t.append(t.length() > 0 ? ",recommend" : "recommend"); rec++; }
+            }
+        }
+        Log.d("FireFlyHome", "home sections mode=" + mode + " titles=[" + t + "] hist=" + hist + " keep=" + keep + " rec=" + rec + " from=" + from);   // R82（②）：from 尾段＝事件瞬态账与 addVideo 终态账可分辨
+    }
+
+    /** R60：行装配审计账（只报结构不报片名/URL）。 */
+    private void logAdapter(String from) {
+        StringBuilder t = new StringBuilder();
+        int rows = 0;
+        for (int i = 0; i < mAdapter.size(); i++) {
+            Object o = mAdapter.get(i);
+            if (o instanceof Integer) {
+                if (t.length() > 0) t.append(',');
+                int id = (Integer) o;
+                t.append(id == R.string.home_history ? "history"
+                        : id == R.string.home_keep ? "keep" : "recommend");
+            } else if (o instanceof ListRow) {
+                rows++;
+            }
+        }
+        Log.d("FireFlyHome", "home adapter from=" + from + " titles=[" + t + "] rows=" + rows + " size=" + mAdapter.size());
+    }
+
     private void getVideo() {
         mResult = Result.empty();
         int titleIndex = mAdapter.indexOf(R.string.home_recommend);
@@ -399,16 +591,39 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
 
     private void addVideo(Result result) {
         if (result.getList().isEmpty()) return;
+        // R78（§1/§5）＋R80（①）：轮播=推荐且本批**实有非 action 内容**＝推荐整体进轮播，页面不再挂
+        //「推荐」标题与多排行＝**同点幂等 drop 残留**（实时切换即收敛，无需重启/重进）；全 action/空批＝
+        // 轮播无料可挂⇒走下方原装配回落。首页永远只有历史/推荐两容器。
+        boolean recCarry = false;
+        for (Vod v : result.getList()) {
+            if (!v.isAction()) { recCarry = true; break; }
+        }
+        if (heroWants(Setting.HERO_RECOMMEND, recCarry)) {
+            dropRecommendSection();
+            logAdapter("addVideo:hero-recommend");
+            logSections("addVideo:hero-recommend");
+            return;
+        }
+        // R60（手测②）：标题恒存在——缺失即补插（落位含 heroOffset 与锚点回退），存在即复用。
         if (mAdapter.indexOf(R.string.home_recommend) < 0) mAdapter.add(titleIndexFor(R.string.home_recommend), R.string.home_recommend);
         Style style = result.getStyle(getHome().getStyle());
         if (style.isList()) mAdapter.addAll(mAdapter.size(), result.getList());
         else addGrid(result.getList(), style);
+        logAdapter("addVideo");   // R60
+        // R82（②）：装配终态可审计——推荐→关/推荐→历史等实时切换的**收敛账**打在正常补路末尾
+        // （事件即时账 rec=0 属回包前瞬态＝本账给出终态 rec=1；C 稳定后核对本行即可，无需重启）。
+        logSections("addVideo");
     }
 
     private void addGrid(List<Vod> items, Style style) {
         List<ListRow> rows = new ArrayList<>();
-        VodPresenter presenter = new VodPresenter(this, style);
-        for (List<Vod> part : Lists.partition(items, Product.getColumn(style))) {
+        // R62（v10②＋刘先生确认）：轮播开启＝有效图片尺寸固定「小」档（7 列 233×310px）——
+        // 仅覆写生效值，**不改 PlayerSetting 存储原值**；关轮播后恢复用户档位可调。
+        int column = heroEnabled() ? 7 : Product.getColumn(style);
+        int[] spec = heroEnabled() ? Product.getSpec(
+                ResUtil.dp2px(48) + ResUtil.dp2px(16 * 6), 7, style) : null;
+        VodPresenter presenter = new VodPresenter(this, style, spec);
+        for (List<Vod> part : Lists.partition(items, column)) {
             ArrayObjectAdapter adapter = new ArrayObjectAdapter(presenter);
             adapter.addAll(0, part);
             rows.add(new ListRow(adapter));
@@ -422,49 +637,31 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
 
     private void getHistory(boolean renew) {
         List<History> items = History.get();
-        int titleIndex = mAdapter.indexOf(R.string.home_history);
-        boolean rowExist = titleIndex >= 0 && mAdapter.size() > titleIndex + 1 && mAdapter.get(titleIndex + 1) instanceof ListRow;
+        // R47 容器互斥（R78 §1 矩阵）：轮播=历史且历史非空 ⇒ 本行整体不挂；其余态历史行恒显示（推荐轮播下方＝历史容器）
+        boolean heroCovers = heroWants(Setting.HERO_HISTORY, !items.isEmpty());
+        dropSection(R.string.home_history, mHistoryAdapter);   // 先按旧适配器清场，再 renew（次序不可倒）
         if (renew) mHistoryAdapter = new ArrayObjectAdapter(mPresenter = new HistoryPresenter(this));
-        // T-163（拍板 50，刘先生 beta7 反馈六.4：查看继续观看后返回首页，该行重复多出一栏）：
-        // 原逻辑仅 items 空或 renew 时移除旧行，非 renew 刷新走 add 追加 → 重复；改为有旧行即移除再重建。
-        if (rowExist) mAdapter.removeItems(titleIndex + 1, 1);
-        if (!items.isEmpty()) {
-            if (titleIndex < 0) {
-                titleIndex = titleIndexFor(R.string.home_history);
-                mAdapter.add(titleIndex, R.string.home_history);
-            }
+        // T-163（拍板 50，beta7 重复多出一栏）之根治续：R60（手测③ beta10 真机重复/丢标题）改为
+        // **按身份幂等重建**——先清掉本区标题与 HistoryPresenter 系全部旧行（不分相邻位置，孤行/残行
+        // 无从残留），再按数据有无与互斥决定是否重挂；空数据＝整行隐藏（规格 §3.1）＝标题也不留。
+        if (!heroCovers && !items.isEmpty()) {
+            int titleIndex = titleIndexFor(R.string.home_history);
+            mAdapter.add(titleIndex, R.string.home_history);
             mAdapter.add(titleIndex + 1, new ListRow(mHistoryAdapter));
-        } else if (titleIndex >= 0) {
-            // 无内容整行隐藏（规格 §3.1）：标题一并移除
-            mAdapter.removeItems(titleIndex, 1);
         }
         mHistoryAdapter.setItems(items, new BaseDiffCallback<History>());
+        refreshHero();   // R47
+        logAdapter("getHistory");   // R60 审计账
     }
 
     private void getKeep() {
-        // T-186（P0）：收藏行装配整体兜底。单条坏数据由 Keep.loadVodSafe() 逐条跳过，
-        // 装配本身再出任何异常也只让"收藏这一行不显示"，绝不冒泡到冷启动。
+        // R78（§1）：首页「我的收藏」容器退役——标题与收藏行永不再挂（数据与收藏页不变，入口＝顶导收藏）；
+        // 本方法只剩幂等清残留＋联动 refreshHero。T-186 兜底纪律沿保：任何异常绝不冒泡到冷启动。
         try {
-            List<Keep> items = Keep.loadVodSafe();
-            int titleIndex = mAdapter.indexOf(R.string.home_keep);
-            boolean rowExist = titleIndex >= 0 && mAdapter.size() > titleIndex + 1 && mAdapter.get(titleIndex + 1) instanceof ListRow;
-            // T-212（β2 裁定乙）：原先收藏侧「只删标题、从不删 ListRow」，与 getHistory()（先删行再重建）不对称
-            // ⇒ 切到无收藏的仓库时 in=0 走空分支，标题没了却残留一排无标题的旧卡（判据要的是「整行隐藏」）。
-            // 现与历史侧同构：有旧行先移除，再按数据有无重建；titleIndex 指向标题本身，删 titleIndex+1 不影响其值。
-            if (rowExist) mAdapter.removeItems(titleIndex + 1, 1);
-            if (!items.isEmpty()) {
-                // T-303：Presenter 实例一并留存（原先只留 adapter，无法设/退删除态）。
-                if (mKeepAdapter == null) mKeepAdapter = new ArrayObjectAdapter(mKeepPresenter = new KeepPresenter(this));
-                if (titleIndex < 0) {
-                    titleIndex = titleIndexFor(R.string.home_keep);
-                    mAdapter.add(titleIndex, R.string.home_keep);
-                }
-                mAdapter.add(titleIndex + 1, new ListRow(mKeepAdapter));
-                mKeepAdapter.setItems(items, new BaseDiffCallback<Keep>());
-            } else if (titleIndex >= 0) {
-                mAdapter.removeItems(titleIndex, 1);
-            }
+            dropSection(R.string.home_keep, mKeepAdapter);
             FavLog.ui("home", true, null);
+            refreshHero();   // R47
+            logAdapter("getKeep");   // R60 审计账
         } catch (Throwable t) {
             FavLog.ui("home", false, t.getClass().getSimpleName());
         }
@@ -509,6 +706,7 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
     public void onConfigEvent(ConfigEvent event) {
         switch (event.type()) {
             case VOD:
+                cancelRecRetry();   // R103（round103-3）：配置整链重驱＝自愈预算清零重新计episode
                 RefreshEvent.history();
                 RefreshEvent.home();
                 RefreshEvent.keep();
@@ -527,15 +725,22 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
                 getVideo();
                 break;
             case HISTORY:
+                // R68（手测②）：轮播模式切换后互斥隐藏行必须恢复——HISTORY/KEEP 任一到达都成对重建
+                // 两区（幂等 drop＋按当前 mode 挂/藏），矩阵终态与事件到达次序无关；账见 home sections。
                 getHistory();
+                getKeep();
+                logSections("history-event");
                 break;
             case KEEP:
+                getHistory();
                 getKeep();
+                logSections("keep-event");
                 break;
             case SIZE:
                 getVideo();
                 getHistory(true);
                 getKeep();
+                logSections("size-event");
                 break;
         }
     }
@@ -573,6 +778,133 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
                 Notify.show(msg);
             }
         };
+    }
+
+    // ── R47（TV 3.0.0-beta5）首页轮播装配 ────────────────────────────────
+    // 联动口径：横版海报（backdrop_mode）=off ⇒ 轮播强制不挂（home_hero_mode 所选项原样保留，恢复后自然生效）；
+    // 轮播=off/来源空 ⇒ 不挂；挂载来源＝History.get()/Keep.loadVodSafe() 前 5 条（过滤规则与现有行同源）。
+    private boolean heroEnabled() {
+        return !BackdropDiscovery.MODE_OFF.equals(Setting.getBackdropMode())
+                && !Setting.HERO_OFF.equals(Setting.getHomeHeroMode());
+    }
+
+    /** 本次刷新里该来源是否会被轮播接管（＝原行互斥隐藏的条件）；hasItems＝该来源当前非空。 */
+    private boolean heroWants(String mode, boolean hasItems) {
+        return heroEnabled() && mode.equals(Setting.getHomeHeroMode()) && hasItems;
+    }
+
+    private int heroOffset() {
+        return mAdapter.size() > 0 && mAdapter.get(0) instanceof HomeHero ? 1 : 0;
+    }
+
+    private boolean mHeroInsetApplied;
+
+    /**
+     * R62（v10 硬账）＋R66（手测①）：Hero 挂载态把首页 recycler 顶部 inset 104px→0 **且右 padding
+     * 24dp→0**——大图右缘直贴屏幕 x=1920（root 实测 [48,0][1920,600]，蒙版左侧过渡到页底）；
+     * 行高 320→300dp 后首屏账 600+20+44+20+39+310＝1033≤1080，下方行较 v13 上移 40px 且仍完整露一行
+     * 含片名；卸载即恢复 dimen/XML 原值（顶 104、右 48），其它页不触碰。行卡尺寸走 Product.getSpec
+     * 屏宽公式＝padding 归零不改变卡图 233×310（生效值不变，仅右缘余量）。
+     */
+    private void setHeroInset(boolean hero) {
+        if (mHeroInsetApplied == hero) return;
+        mHeroInsetApplied = hero;
+        int top = hero ? 0 : getResources().getDimensionPixelSize(R.dimen.content_top_inset);
+        int end = hero ? 0 : ResUtil.dp2px(24);   // R66：挂载态贴右（activity_home paddingEnd 24dp 单源同值恢复）
+        mBinding.recycler.setPadding(mBinding.recycler.getPaddingLeft(), top, end,
+                mBinding.recycler.getPaddingBottom());
+        Log.d("FireFlyHome", "hero inset top=" + top + " end=" + end);
+    }
+
+    private void refreshHero() {
+        HomeHero hero = null;
+        if (heroEnabled()) {
+            String mode = Setting.getHomeHeroMode();
+            List<HomeHero.Item> items = new ArrayList<>();
+            if (Setting.HERO_HISTORY.equals(mode)) {
+                // R84（⑥）：历史轮播全量进带＝与推荐一致（一屏仍 7 张、右翻/横滚浏览更多）——
+                // 旧 7 截断退役（R68 口径随需求修订＝非放宽）；删除态/守卫/删空复行/回顶历史口径沿保。
+                // R89（β24·R7）：源侧携带件补齐——History 表无年/区/型（＝空串，逐项回退自动落到
+                // 缓存/隐藏），episode＝在播集号（Remarks 解析，解析不到 0＝省略「第z集」段）。
+                for (History h : History.get()) {
+                    items.add(new HomeHero.Item(h.getSiteKey(), h.getVodId(), h.getVodName(), h.getVodPic(), h.getVodRemarks(),
+                            "", "", "", EpisodeOrder.parseNumber(h.getVodRemarks())));
+                }
+            } else if (Setting.HERO_RECOMMEND.equals(mode)) {
+                // R78（§5）：推荐轮播＝**全部推荐海报**（多排全纳入、按推荐列表顺序；一屏仍 7 张横向翻页）；
+                // 参数复用推荐卡进详情五元组（siteKey＝当前首页源，与 onItemClick(Vod) 同参）。
+                for (Vod v : mResult.getList()) {
+                    if (v.isAction()) continue;
+                    items.add(new HomeHero.Item(getHome().getKey(), v.getId(), v.getName(), v.getPic(), "",
+                            v.getYear(), v.getArea(), v.getTypeName(), 0));
+                }
+            }
+            if (!items.isEmpty()) hero = new HomeHero(mode, items);
+            // R80（①）：推荐挂载路统一收口——设置实时切换经 HISTORY/KEEP/SIZE 事件先到此处，先于数据
+            // 回包也要把旧「推荐」标题与多排摘净（addVideo 路幂等复跑无害）。
+            if (hero != null && Setting.HERO_RECOMMEND.equals(mode)) dropRecommendSection();
+        }
+        int idx = heroOffset();
+        if (hero == null) {
+            if (idx == 1) mAdapter.removeItems(0, 1);
+            setHeroInset(false);     // R62：卸载态恢复 104px 顶 inset（无 Hero 页不回归）
+            mBinding.recycler.setFocusScrollStrategy(BaseGridView.FOCUS_SCROLL_ALIGNED);   // R116（项③B）：卸载态＝外层对齐滚动原策略恢复（沿默认）
+            logAdapter("refreshHero");   // R60 审计账
+            return;
+        }
+        if (idx == 1) mAdapter.replace(0, hero);
+        else mAdapter.add(0, hero);
+        setHeroInset(true);          // R62（v10①）：通栏大横海报铺到顶——导航为浮层压海报顶部＝示意口径
+        // R116（round116-项③现象A）：推荐轮播态历史行先按 top inset 70px 挂载布局，hero 后插行 0
+        // 外层不会自动回顶＝首屏轮播被裁、需焦点移入 strip 才经 scrollSelfToTop 补全显。修＝挂载
+        // 路显式回顶（冷启首帧与设置实时切换同路；行 0＝hero 恒顶行，回顶零副作用）。
+        mBinding.recycler.scrollToPosition(0);
+        Log.d("FireFlyHome", "refreshHero mount scroll=0");
+        // R116（round116-项③现象B）：推荐轮播态内容总高≈视口（首屏账行 1 底 1072/1080），焦点自
+        // strip 下移历史行触发外层（VerticalGridView）对齐滚动把 hero 顶起「一点」（内容总高≈视口
+        // ＝滚动余量只有几十 px，对齐目标却把行顶拉向窗顶）。修＝推荐轮播态外层改 FOCUS_SCROLL_ITEM
+        // ＝仅“必要可见”滚动（历史行本就完整可见＝零滚动＝hero 不被顶）；历史轮播多排态/卸载态
+        // 沿 FOCUS_SCROLL_ALIGNED 原策略（下探深行必须滚动＝已 PASS 面零回退）。
+        mBinding.recycler.setFocusScrollStrategy(Setting.HERO_RECOMMEND.equals(hero.mode)
+                ? BaseGridView.FOCUS_SCROLL_ITEM : BaseGridView.FOCUS_SCROLL_ALIGNED);
+        logAdapter("refreshHero");   // R60 审计账
+    }
+
+    @Override
+    public void onHeroOpen(HomeHero.Item item) {
+        // R84（①）：轮播=推荐＝打开行为与**推荐容器点击（onItemClick(Vod)）完全同源**——index 源走
+        // CollectActivity（搜索聚合，Detail 直开在 index 源无有效线路＝起播失败根因），非 index 走
+        // DetailActivity 同参同 key；轮播=历史维持原语义（与 onItemClick(History) 同参）不动。
+        String mode = Setting.getHomeHeroMode();
+        if (!Setting.HERO_HISTORY.equals(mode)) {
+            boolean index = getHome().isIndex();
+            Log.d("FireFlyHome", "hero open route=" + (index ? "collect" : "detail") + " mode=recommend");
+            if (index) CollectActivity.start(this, item.name);
+            else DetailActivity.start(this, getHome().getKey(), item.vodId, item.name, item.pic);
+            return;
+        }
+        Log.d("FireFlyHome", "hero open route=detail mode=history");
+        DetailActivity.start(this, item.siteKey, item.vodId, item.name, item.pic);
+    }
+
+    @Override
+    public void onHeroDelete(HomeHero.Item item) {
+        // R62 补充令：删除态短按＝按行侧同语义落库删除（无确认弹窗）；随后 getHistory/getKeep 重建，
+        // 轮播 bind 以 clamp 页号接续相邻项；删空＝refreshHero 自动摘 Hero 并恢复原行与互斥口径。
+        String mode = Setting.getHomeHeroMode();
+        boolean removed = false;
+        // R78（§5/§6）：推荐轮播**无删除态**（HV 长按支路已吞，此路兜底只走历史）；历史轮播删除口径沿 beta17/18/19。
+        if (Setting.HERO_HISTORY.equals(mode)) {
+            for (History h : History.get()) {
+                if (h.getSiteKey().equals(item.siteKey) && h.getVodId().equals(item.vodId)) {
+                    h.delete();
+                    removed = true;
+                    break;
+                }
+            }
+            getHistory();
+        }
+        Log.d("FireFlyHome", "hero delete mode=" + mode + " removed=" + (removed ? 1 : 0));
     }
 
     @Override
@@ -680,10 +1012,10 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
         VodActivity.start(this, mResult);
     }
 
-    // 片源：站点切换面板（§2.1 拍板：QA-2 关闭）
+    // R78（§2）：顶导第 5 项「片源」→「收藏」＝进收藏页；片源弹窗仍由 MENU 键承载（showDialog）。
     @Override
-    public void onNavSource() {
-        showDialog();
+    public void onNavKeep() {
+        KeepActivity.start(this);
     }
 
     @Override
@@ -698,6 +1030,7 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
     }
 
     public void onRefresh() {
+        cancelRecRetry();   // R103（round103-3）：用户手动刷新＝新 episode（给满自愈预算）
         getVideo();
     }
 
@@ -928,7 +1261,10 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
             Log.d("FireFlyHome", "return flag on t=" + mReturnAt + " clearedBy=none");
         }
         // β7 / ②：只有“从别的页面返回”这一次恢复才开重钉窗（冷启动不钉，避免动到已验收的组①）。
-        focusNavHome("onResume", returning);
+        // R105（round105-B5）：返回先按离开卡身份恢复焦点——成功＝顶导只切高亮不抢焦（重钉窗不武装，
+        // 防与恢复抢焦相撞）；身份缺失/找回失败＝原口径（focusNavHome：顶导首页项＋首下 UP 滚回第 0 行）。
+        if (returning && tryRestoreLeaveFocus()) mBinding.navBar.topNav.setCurrent(R.id.nav_home);
+        else focusNavHome("onResume", returning);
     }
 
     /**
@@ -1080,10 +1416,196 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
 
     @Override
     protected void onPause() {
+        // R107（热修时机加固）：捕获移到 super.onPause() **之前**＝此刻窗口焦点必在（之后 window
+        // 可能已失焦→getCurrentFocus 归零＝恢复失据）；captureLeave 全路径 null 防护不抛（HOME/切应用/
+        // BACK/深链离开一律安全）。
+        captureLeave();   // R105（round105-B5）：离开前记内容卡身份（历史条目优先），返回时按身份恢复焦点
         super.onPause();
         mClock.stop();
         mLeavingHome = true;  // T-188-c：下一次 onResume 属"从别的页面返回"
         mPinStop = true;      // β7 / ②：离开首页即停掉未跑完的补钉（已 post 的那次会在回调里看到 stop 直接返回）
+    }
+
+    // ===== R105（round105-B5）：返回首页恢复离开时焦点（历史条目身份优先） =====
+
+    /** 记录＝焦点卡若解析到 Vod（历史/收藏行同绑 VodTag keyed tag）存 name+site+id 三元身份；
+     *  顶导/轮播/行标题等无身份焦点一律清空＝返回走原口径，不新增恢复面。 */
+    private void captureLeave() {
+        mLeaveName = null;
+        mLeaveSite = null;
+        mLeaveId = null;
+        mLeaveFromHero = false;   // R118：与身份同批清零
+        if (mAdapter == null) return;
+        // R107（round105-B5 P0 崩溃热修）：绝不拿焦点子 View 直调外层取位（LP 类型必抛 ClassCastException）
+        // ＝防崩父链上溯保留；行位仅对 recycler 直接子项取（LP 类型面天然安全）。
+        // R114（round114-项④）：C round113 uiautomator 直证＝真机全树仅 2 个 GridView、零 RecyclerView 节点，
+        // v9/v11 靠 `instanceof RecyclerView`（含 findCardRow 递归）恒不命中＝身份从未捕获。改＝不再猜容器
+        // 类型：卡 Presenter bind 时给卡根绑 keyed tag（VodTag），此处从焦点沿父链（到 recycler 为界）
+        // 取第一个带 tag 的视图；顶导/轮播/标题/非卡焦点无 tag＝自然不记；任何路径 null 返回零抛。
+        View focus = getCurrentFocus();
+        VodTag tag = null;
+        boolean inHero = false;   // R118（round118-项①）：离页焦点源自轮播小横海报条（类型闸＝视图类非容器猜测＝真机可用）
+        View v = focus;
+        // R120（round120-项①死代码修，C round119 直证）：命中 tag_vod 不再 break＝记 tag 后继续上溯到
+        // recycler 为界走完整祖先链——hero 卡根在 HomeHeroView **之下**，旧 break 令 inHero 恒 false＝
+        // hero 分支死代码＝四笔全跨区。tag 取父链第一个命中（最贴焦点的卡根），后续祖先再带 tag 不覆盖。
+        while (v != null && v != mBinding.recycler) {
+            if (v instanceof HomeHeroView) inHero = true;
+            Object t = v.getTag(R.id.tag_vod);
+            if (tag == null && t instanceof VodTag) tag = (VodTag) t;
+            android.view.ViewParent parent = v.getParent();
+            v = (parent instanceof View) ? (View) parent : null;
+        }
+        if (tag == null || tag.name == null) return;
+        mLeaveName = tag.name;
+        mLeaveSite = tag.site;
+        mLeaveId = tag.id;
+        mLeaveFromHero = inHero;   // R118：来源区随身份同批记录（tag 无效＝不记＝恢复走原口径）
+        View row = recyclerChildOf(focus);
+        int rowPos = row == null ? -1 : mBinding.recycler.getChildAdapterPosition(row);   // 行＝recycler 直接子项＝LP 安全
+        int[] rc = findLeaveCell();
+        Log.d("FireFlyHome", "leave cap row=" + rowPos + " cell=" + (rc == null ? -1 : rc[1]));   // 纯位账零片名
+    }
+
+    /** R107：焦点 view 上溯父链求 recycler 直接子项（＝其所属卡）；不在内容树/无父可上＝null。 */
+    private View recyclerChildOf(View focus) {
+        View v = focus;
+        while (v != null && v != mBinding.recycler) {
+            android.view.ViewParent parent = v.getParent();
+            if (parent == mBinding.recycler) return v;
+            if (!(parent instanceof View)) return null;
+            v = (View) parent;
+        }
+        return null;
+    }
+
+    /** 扁平行序换算：ItemBridgeAdapter 把 ListRow 展平成连续格位，逐行累加还原全局 pos 的 item。 */
+    /** R109（round109-项①）：找回＝行内格位对 (i,j)，不再做「展平格位」换算（ItemBridgeAdapter
+     *  不展平，旧 gpos 域错位＝身份恒空/落点错行双混淆）。site+id 全等优先（历史条目身份），
+     *  其次同名片段（换源后 id 变仍尽量回原条目）；行结构已变（推荐整行重排）两者皆无＝null。
+     *  R114（round114-项④）：格身份统一走 VodTag.of＝覆盖 Vod（推荐）/History（历史）/Keep（收藏）
+     *  三容器（旧 `instanceof Vod` 单判＝历史/收藏行格永不匹配的第二处恒空根因）。 */
+    private int[] findLeaveCell() {
+        if (mLeaveName == null) return null;
+        VodTag want = VodTag.identity(mLeaveName, mLeaveSite, mLeaveId);
+        int[] fallback = null;
+        for (int i = 0; i < mAdapter.size(); i++) {
+            Object row = mAdapter.get(i);
+            if (!(row instanceof ListRow)) continue;
+            ObjectAdapter cells = ((ListRow) row).getAdapter();
+            if (cells == null) continue;
+            for (int j = 0; j < cells.size(); j++) {
+                VodTag t = VodTag.of(cells.get(j));
+                if (t == null || !t.same(want)) continue;
+                if (t.full(want)) return new int[]{i, j};
+                if (fallback == null) fallback = new int[]{i, j};
+            }
+        }
+        return fallback;
+    }
+
+    private boolean tryRestoreLeaveFocus() {
+        if (mLeaveName == null) {
+            Log.d("FireFlyHome", "restore none (leave not captured)");
+            mBinding.recycler.scrollToPosition(0);   // R111（项②）：无法恢复＝统一先置顶再 navHome（C 实测不置顶回归）
+            return false;
+        }
+        // R118（round118-项①）：按离页来源分区恢复＝离开时焦点在 hero 小横海报条 → **只回 hero**
+        // （同名竖卡不得抢走——C round117 实测美顺/明日乐园被 ListRow 抢位、梦响年代竖卡 miss 后不再回 hero）；
+        // hero 源＝hero 行已卸载按 miss 口径；ListRow 源＝只回本区竖卡，miss 不跨区落 hero＝失败统一置顶＋navHome。
+        if (mLeaveFromHero) {
+            int hp = heroRowIndex();
+            if (hp >= 0) {
+                mBinding.recycler.setSelectedPosition(hp);
+                restoreHeroStep(hp, VodTag.identity(mLeaveName, mLeaveSite, mLeaveId), 1);
+                return true;
+            }
+            Log.d("FireFlyHome", "restore miss pos=-1 name=" + mLeaveName);
+            mBinding.recycler.scrollToPosition(0);
+            return false;
+        }
+        int[] rc = findLeaveCell();
+        if (rc == null) {
+            Log.d("FireFlyHome", "restore miss pos=-1 name=" + mLeaveName);
+            mBinding.recycler.scrollToPosition(0);   // R111（项②）：找回失败同路＝置顶＋navHome
+            return false;
+        }
+        Log.d("FireFlyHome", "restore leave pos=" + rc[0] + "/" + rc[1] + " name=" + mLeaveName);
+        mBinding.recycler.setSelectedPosition(rc[0]);
+        restoreLeaveStep(rc[0], rc[1], 1);
+        return true;
+    }
+
+    /** R109（项①）：恢复落焦＝外层 setSelectedPosition(行位) 把行滚入视口，再最多复核 3 拍拿
+     *  行 ViewHolder 抢焦（内层懒载，行到位后格才绑定）；拿不到＝回落原口径并滚回顶部
+     *  （B5 失败态＝顶导首页项＋内容最上）。
+     *  R114（round114-项④）：格定位＝从外层行 itemView 子树递归找 keyed tag 身份匹配（site+id
+     *  全等优先、同名兜底）且可聚焦的卡根＝不再依赖内层容器类型（真机仅 GridView 节点）。 */
+    private void restoreLeaveStep(int row, int cell, int attempt) {
+        RecyclerView.ViewHolder rvh = mBinding.recycler.findViewHolderForAdapterPosition(row);
+        View target = null;
+        if (rvh != null && rvh.itemView instanceof ViewGroup) {
+            VodTag want = VodTag.identity(mLeaveName, mLeaveSite, mLeaveId);
+            ViewGroup root = (ViewGroup) rvh.itemView;
+            target = findTaggedCard(root, want, true);            // 全等优先
+            if (target == null) target = findTaggedCard(root, want, false);   // 同名兜底
+        }
+        if (target != null && target.requestFocus()) return;
+        if (attempt < 3) {
+            mBinding.recycler.post(() -> restoreLeaveStep(row, cell, attempt + 1));
+            return;
+        }
+        Log.d("FireFlyHome", "restore miss pos=" + row + "/" + cell);
+        mBinding.recycler.scrollToPosition(0);
+        focusNavHome("onResume-restoreFail", false);
+    }
+
+    /** R116（round116-项①）：hero 行定位＝扫 mAdapter 找 HomeHero 项（恒 0 行，防未来位次变）。 */
+    private int heroRowIndex() {
+        if (mAdapter == null) return -1;
+        for (int i = 0; i < mAdapter.size(); i++) {
+            if (mAdapter.get(i) instanceof HomeHero) return i;
+        }
+        return -1;
+    }
+
+    /** R116（round116-项①）：hero 恢复＝行 VH itemView 即 HomeHeroView，按 tag 身份取卡下标
+     *  （全等优先/同名兜底在其内）→切页＋可见＋抢焦；3 拍有界（strip 懒重建/未 bind）；
+     *  拿不到＝miss 账＋置顶＋navHome＝与 ListRow 路失败口径逐字同。 */
+    private void restoreHeroStep(int rowPos, VodTag want, int attempt) {
+        RecyclerView.ViewHolder rvh = mBinding.recycler.findViewHolderForAdapterPosition(rowPos);
+        View iv = rvh != null ? rvh.itemView : null;
+        if (iv instanceof HomeHeroView) {
+            HomeHeroView hv = (HomeHeroView) iv;
+            int idx = hv.taggedCardIndex(want);
+            if (idx >= 0 && hv.focusTaggedCard(idx)) {
+                Log.d("FireFlyHome", "restore leave pos=" + rowPos + "/" + idx + " name=" + mLeaveName);
+                return;
+            }
+        }
+        if (attempt < 3) {
+            mBinding.recycler.post(() -> restoreHeroStep(rowPos, want, attempt + 1));
+            return;
+        }
+        Log.d("FireFlyHome", "restore miss pos=" + rowPos + "/-1");
+        mBinding.recycler.scrollToPosition(0);
+        focusNavHome("onResume-restoreFail", false);
+    }
+
+    /** R114（round114-项④）：子树递归找带 keyed tag 身份匹配且可聚焦的卡根；无＝null（不猜容器）。 */
+    private View findTaggedCard(ViewGroup root, VodTag want, boolean full) {
+        for (int i = 0; i < root.getChildCount(); i++) {
+            View c = root.getChildAt(i);
+            Object t = c.getTag(R.id.tag_vod);
+            if (t instanceof VodTag && c.isFocusable() && (full ? ((VodTag) t).full(want) : ((VodTag) t).same(want))) {
+                return c;
+            }
+            if (c instanceof ViewGroup) {
+                View found = findTaggedCard((ViewGroup) c, want, full);
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 
     @Override
@@ -1167,6 +1689,7 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
 
     @Override
     protected void onDestroy() {
+        mRecHandler.removeCallbacksAndMessages(null);   // R103（round103-3）：页面销毁取消在途自愈
         stopFocusChain();   // β8 / 取证 H3：观察者随页面注销（挂在窗口 VTO 上，不注销会留到窗口销毁）
         DLNARendererService.stop(this);
         LiveConfig.get().clear();

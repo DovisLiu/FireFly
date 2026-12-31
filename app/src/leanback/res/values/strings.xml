@@ -26,7 +26,7 @@
     <string name="nav_home">Home</string>
     <string name="nav_vod">Vod</string>
     <string name="nav_live">Live</string>
-    <string name="nav_source">Source</string>
+    <string name="nav_keep">Favorite</string>   <!-- R78（§2）：顶导第 5 项片源→收藏 -->
     <string name="nav_setting">Setting</string>
     <string name="nav_search">Search</string>
     <string name="detail_play">Play</string>
@@ -46,6 +46,15 @@
     <!-- β20 / T-318：人员行前缀（导演／演员皆空时整行 GONE，见 DetailActivity#bind） -->
     <string name="detail_director">"Director: "</string>
     <string name="detail_actor">"Cast: "</string>
+    <!-- 3.0.0-beta1 / R39-B（TV 计划 §2.1.3）：元数据行「影片介绍>>」入口与影片介绍弹窗新增键 -->
+    <string name="detail_meta_more">Full details&gt;&gt;</string>
+    <string name="detail_douban_rating">Douban %1$s</string>
+    <string name="detail_dialog_cast">Cast</string>
+    <string name="detail_dialog_director">Director</string>
+    <string name="detail_dialog_overview">Overview</string>
+    <string name="detail_cast_as">as %1$s</string>
+    <string name="detail_person_loading">Loading biography…</string>
+    <string name="detail_episode_total">%1$d episodes</string>
 
     <!-- T-191-c（Round 40）：直播菜单「反转/跨类/换源」点击即生效后的 Toast 反馈文案 -->
     <string name="live_invert_on">Channel surfing direction inverted</string>
@@ -53,4 +62,33 @@
     <string name="live_across_on">Cross-group channel surfing enabled</string>
     <string name="live_across_off">Cross-group channel surfing disabled</string>
     <string name="live_line_only">This channel has only one line</string>
+    <!-- R47＋R78（§4）：首页轮播三选项＝**关/推荐/历史，默认推荐**（收藏轮播随首页收藏容器退役，旧值 keep 读取迁移 recommend） -->
+    <string name="setting_home_hero">Home carousel</string>
+    <string name="home_hero_mode_off">Off</string>
+    <string name="home_hero_mode_recommend">Recommend</string>
+    <string name="home_hero_mode_history">History</string>
+
+    <!-- R66 单选弹窗＋R78（§4）：项序＝关/推荐/历史 -->
+    <string-array name="select_home_hero">
+        <item>@string/home_hero_mode_off</item>
+        <item>@string/home_hero_mode_recommend</item>
+        <item>@string/home_hero_mode_history</item>
+    </string-array>
+    <!-- R72（手测⑨-2）：右上角时钟显示开关（开/关，默认开；关＝全站时钟 INVISIBLE 占位不塌） -->
+    <string name="setting_clock">Clock display</string>
+    <string-array name="select_clock">
+        <item>@string/setting_on</item>
+        <item>@string/setting_off</item>
+    </string-array>
+    <string name="home_hero_locked">Landscape posters off</string>
+    <!-- R89（β24·R8）：缓冲海报页提示文案（6 点循环动画在代码侧拼追加） -->
+    <string name="video_loading">Loading</string>
+    <!-- R89（β24·R7）：元信息统一口径文案（轮播两行/详情一行/弹窗同串） -->
+    <string name="meta_eps_last_total">%1$d/%2$d eps</string>
+    <string name="meta_eps_last">%d eps</string>
+    <string name="meta_eps_completed">Finished</string>
+    <string name="meta_eps_all">All %d eps</string>
+    <string name="meta_now_ep">Ep %d</string>
+    <string name="meta_runtime">%d min</string>
+
 </resources>

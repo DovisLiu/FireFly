@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 3.0.0-beta3 / R43-A3＋A4（刘先生命名口径）：影片介绍弹窗「演员表」横滑行卡片——
+     ①去掉整卡圆底（不再挂 selector_detail_pill 背景，消除头像+姓名超出圆底）；
+     ②聚焦/选中＝只在圆形头像**外圈**画描边环（castFocusRing，64dp 椭圆描边，套住 56dp 头像，
+       不含姓名文字；显隐由 CastAdapter 随 itemView 持焦切换）；
+     ③条目＝圆头像＋演员姓名两件，**不再显示「饰 角色」行**（castRole 本批移除；色板仍全走 token）。
+     无头像＝首字圆（castInitial＋shape_cast_avatar 底），头像到位后叠在上层盖住占位。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:focusable="true"
+    android:focusableInTouchMode="true"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:paddingStart="10dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="10dp"
+    android:paddingBottom="8dp">
+
+    <FrameLayout
+        android:layout_width="64dp"
+        android:layout_height="64dp">
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/castInitial"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:layout_gravity="center"
+            android:background="@drawable/shape_cast_avatar"
+            android:gravity="center"
+            android:singleLine="true"
+            android:textColor="@color/detail_title"
+            android:textSize="@dimen/detail_text_pill"
+            android:textStyle="bold"
+            tools:text="张" />
+
+        <ImageView
+            android:id="@+id/castAvatar"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:layout_gravity="center"
+            android:contentDescription="@null"
+            android:scaleType="centerCrop"
+            tools:src="@tools:sample/avatars" />
+
+        <!-- R43-A3：聚焦环——仅套头像外圈（62dp 内缘留 1dp 缝），线宽/色走 token；默认 GONE -->
+        <View
+            android:id="@+id/castFocusRing"
+            android:layout_width="62dp"
+            android:layout_height="62dp"
+            android:layout_gravity="center"
+            android:background="@drawable/shape_cast_focus_ring"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/castName"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:ellipsize="end"
+        android:maxWidth="88dp"
+        android:singleLine="true"
+        android:textColor="@color/detail_sub"
+        android:textSize="@dimen/detail_text_episode"
+        tools:text="张若昀" />
+</LinearLayout>

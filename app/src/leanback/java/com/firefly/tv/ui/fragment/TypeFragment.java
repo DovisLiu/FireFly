@@ -149,9 +149,10 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
     private void setRecyclerView() {
         CustomSelector selector = new CustomSelector();
         selector.addPresenter(Vod.class, new VodPresenter(this, Style.list()));
-        selector.addPresenter(ListRow.class, new CustomRowPresenter(16), VodPresenter.class);
+        selector.addPresenter(ListRow.class, new CustomRowPresenter(16, FocusHighlight.ZOOM_FACTOR_NONE), VodPresenter.class);   // R93（手测⑥ 审计）：点播分类内容网格同款双缩放根除
         selector.addPresenter(ListRow.class, new CustomRowPresenter(8, FocusHighlight.ZOOM_FACTOR_NONE, HorizontalGridView.FOCUS_SCROLL_ALIGNED), FilterPresenter.class);
         mBinding.recycler.setAdapter(new ItemBridgeAdapter(mAdapter = new ArrayObjectAdapter(selector)));
+        com.firefly.tv.ui.custom.RatingWatch.attach(mBinding.recycler);   // R93（手测⑦）：可见优先评分预刷新
         mBinding.recycler.setHeader(getActivity(), R.id.recycler);
         // T-190-a（Round 40）：本视图纵向行距 16dp(32px)→8dp(16px)，与 fragment_type 的 paddingTop 同档。
         // 刘先生所见「间隔太大」发生在筛选行与筛选行之间，而 leanback 的纵向间距是 GridLayoutManager

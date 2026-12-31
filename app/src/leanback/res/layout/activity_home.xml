@@ -8,7 +8,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <com.firefly.tv.ui.custom.ProgressLayout
+    <com.firefly.tv.ui.custom.TvProgressLayout
         android:id="@+id/progressLayout"
         android:layout_width="match_parent"
         android:layout_height="match_parent">
@@ -26,18 +26,24 @@
             app:focusOutEnd="true"
             app:focusOutFront="true" />
 
-    </com.firefly.tv.ui.custom.ProgressLayout>
+    </com.firefly.tv.ui.custom.TvProgressLayout>
 
+    <!-- R105（round105-C11）：系统起始窗承接层＝静态纯黑＋居中横版 LOGO（无文字/点/动画），
+         日/夜白底 splash.jpg 两图整体移档删除；运行时 HomeActivity 把 logo 宽置为屏宽 25%
+         ＝App 首帧动画等待层同位置同尺寸承接；alpha 淡出节奏沿保（等待结束保留淡切）。 -->
     <FrameLayout
         android:id="@+id/splash"
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="match_parent"
+        android:background="#000000">
 
         <androidx.appcompat.widget.AppCompatImageView
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:scaleType="centerCrop"
-            android:src="@drawable/splash" />
+            android:id="@+id/splashLogo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:adjustViewBounds="true"
+            android:src="@drawable/splash_lockup" />
     </FrameLayout>
 
     <!-- 浮层顶栏（LOGO=仓库切换 + 胶囊导航 + 时钟） -->

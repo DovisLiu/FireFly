@@ -27,7 +27,15 @@
          与底衬在该高度的残余 alpha 吻合；胶囊在底衬之上故仍 255）。NavOverlay.conceal() 是空实现
          （T-156「本期不做收起」）⇒ 这层压暗是常驻的、不是动画瞬时。
          修法：本层加 android:elevation=2dp 抬到底衬之上（**没有**调低 nav_scrim_start 的 alpha，胶囊可读性不受影响）。
-         副作用自查：本层无 background ⇒ 无 outline ⇒ 不生成阴影；elevation 只改 z 序，不改 bounds ⇒
+         R74（手测③⑦）：顶导 35dp 同改下 LOGO/时钟 32→28dp 框（垂直中心恒等）；navStatic end padding
+         24→16dp＝时钟右移 16px、paddingTop 6→4dp＝上移 4px（相对 beta17 bounds [1756,12][1872,76]→[1772,8][1888,64]）。
+         R76（手测⑤）：LOGO/时钟再向角部微移不贴边——paddingStart 24→18dp（LOGO 左缘 48→36px）、
+         paddingEnd 16→10dp（时钟右缘 1888→1900px，距屏 20px）、nav_static_padding_top 4→2dp（顶缘
+         8→4px）＝预期 LOGO [48,8][150,64]→[36,4][138,60]、clock →[1784±,4][1900,60]；三框高 56px
+         仍完整在 70px 层内，中心 y32 与胶囊差 ≤8px 判据沿。
+         R78（§10）：LOGO 再左移一档 paddingStart 18→12dp＝左缘 36→24px（≥16px 不贴边），纵向/尺寸/
+         时钟右锚（右缘 1900px）不动；顶导收紧（§3）只动胶囊层＝本层与时钟 bounds 不受影响。
+     副作用自查：本层无 background ⇒ 无 outline ⇒ 不生成阴影；elevation 只改 z 序，不改 bounds ⇒
          T-188-a 的「三项中心差 ≤8px」判据不变；LOGO/时间与胶囊水平位置不重叠，菜单展开时可读性不变。 -->
     <androidx.appcompat.widget.LinearLayoutCompat
         android:id="@+id/navStatic"
@@ -36,14 +44,14 @@
         android:elevation="2dp"
         android:gravity="top"
         android:orientation="horizontal"
-        android:paddingStart="24dp"
+        android:paddingStart="12dp"
         android:paddingTop="@dimen/nav_static_padding_top"
-        android:paddingEnd="24dp">
+        android:paddingEnd="10dp">
 
         <androidx.appcompat.widget.AppCompatImageView
             android:id="@+id/logo"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
+            android:layout_height="28dp"
             android:layout_marginEnd="12dp"
             android:adjustViewBounds="true"
             android:src="@drawable/logo_lockup" />
@@ -56,10 +64,10 @@
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/clock"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
+            android:layout_height="28dp"
             android:gravity="center"
             android:textColor="@color/icon_primary"
-            android:textSize="20sp"
+            android:textSize="14sp"
             tools:text="09:20:00" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>

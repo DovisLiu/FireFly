@@ -5,7 +5,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <com.firefly.tv.ui.custom.ProgressLayout
+    <com.firefly.tv.ui.custom.TvProgressLayout
         android:id="@+id/progressLayout"
         android:layout_width="match_parent"
         android:layout_height="match_parent">
@@ -27,5 +27,5 @@
             app:focusOutEnd="true"
             app:focusOutFront="true" />
 
-    </com.firefly.tv.ui.custom.ProgressLayout>
+    </com.firefly.tv.ui.custom.TvProgressLayout>
 </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>

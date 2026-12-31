@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- R30 / 2.2.0-beta8（刘先生「聚焦出现 >>」）：单箭头 ic_detail_desc_more 的**双 chevron**版——
+     同一 24 viewport 内两条 V 形（-3 平移＋原路），固有尺寸仍 12dp＝24px 占位不变；
+     显隐同由 res/color/selector_desc_arrow 控（常态全透明占位、聚焦 100% 白），失焦不位移。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="12dp"
+    android:height="12dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="@color/detail_desc_arrow_hidden">
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M5.59,16.59L10.17,12L5.59,7.41L7,6l6,6 -6,6z" />
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M8.59,16.59L13.17,12L8.59,7.41L10,6l6,6 -6,6z" />
+</vector>

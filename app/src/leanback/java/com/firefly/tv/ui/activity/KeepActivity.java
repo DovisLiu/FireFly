@@ -10,6 +10,7 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.viewbinding.ViewBinding;
 
 import com.firefly.tv.Product;
+import com.firefly.tv.R;
 import com.firefly.tv.api.config.VodConfig;
 import com.firefly.tv.bean.Config;
 import com.firefly.tv.bean.FavLog;
@@ -47,7 +48,7 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
     @Override
     protected void initView(Bundle savedInstanceState) {
         mClock = Clock.create(mBinding.navBar.clock);
-        mOverlay = NavDelegate.bind(this, mBinding.navBar.logo, mBinding.navBar.topNav, -1);
+        mOverlay = NavDelegate.bind(this, mBinding.navBar.logo, mBinding.navBar.topNav, R.id.nav_keep);   // R78（§2）：收藏页顶导收藏项选中态（LOGO/时间/显隐/焦点沿旧）
         mBinding.navBar.getRoot().post(() -> mOverlay.show());
         setRecyclerView();
         getKeep();
@@ -83,6 +84,7 @@ public class KeepActivity extends BaseActivity implements KeepAdapter.OnClickLis
         mBinding.recycler.setHasFixedSize(true);
         mBinding.recycler.setItemAnimator(null);
         mBinding.recycler.setAdapter(mAdapter = new KeepAdapter(this));
+        com.firefly.tv.ui.custom.RatingWatch.attach(mBinding.recycler);   // R93（手测⑦）：收藏页评分预刷新
         mBinding.recycler.setLayoutManager(new GridLayoutManager(this, Product.getColumn()));
         mBinding.recycler.addItemDecoration(new SpaceItemDecoration(Product.getColumn(), 16));
     }

@@ -75,6 +75,9 @@ public class Vod implements Parcelable, Diffable<Vod> {
     private String vodTag;
     @SerializedName("action")
     private String action;
+    // R89（β24·R10）：源侧评分（角标四级回退第三级）＝CMS 常见字段 vod_douban_score；无/非法＝0＝跳下一级。
+    @SerializedName("vod_douban_score")
+    private String vodDoubanScore;
     @SerializedName("cate")
     private Cate cate;
     @SerializedName("style")
@@ -109,6 +112,7 @@ public class Vod implements Parcelable, Diffable<Vod> {
         this.vodPlayUrl = in.readString();
         this.vodTag = in.readString();
         this.action = in.readString();
+        this.vodDoubanScore = in.readString();   // R89（β24·R10）：两端同步（顺序与 writeToParcel 一致）
         this.land = (Integer) in.readValue(Integer.class.getClassLoader());
         this.circle = (Integer) in.readValue(Integer.class.getClassLoader());
         this.ratio = (Float) in.readValue(Float.class.getClassLoader());
@@ -182,6 +186,15 @@ public class Vod implements Parcelable, Diffable<Vod> {
 
     public String getRemarks() {
         return TextUtils.isEmpty(vodRemarks) ? "" : vodRemarks.trim();
+    }
+
+    /** R89（β24·R10）：源侧评分取数（解析失败/缺省＝0）。 */
+    public double getDoubanScore() {
+        try {
+            return Double.parseDouble(vodDoubanScore == null ? "" : vodDoubanScore.trim());
+        } catch (Exception e) {
+            return 0d;
+        }
     }
 
     public String getYear() {
@@ -378,6 +391,7 @@ public class Vod implements Parcelable, Diffable<Vod> {
         dest.writeString(this.vodPlayUrl);
         dest.writeString(this.vodTag);
         dest.writeString(this.action);
+        dest.writeString(this.vodDoubanScore);   // R89（β24·R10）：与构造端同位
         dest.writeValue(this.land);
         dest.writeValue(this.circle);
         dest.writeValue(this.ratio);

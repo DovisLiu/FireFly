@@ -5,8 +5,7 @@
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
     android:focusable="true"
-    android:focusableInTouchMode="true"
-    android:foreground="@drawable/selector_vod">
+    android:focusableInTouchMode="true">   <!-- R78（§9）：焦点外框 selector_vod foreground 退役＝统一「底缘 1.10×＋加粗」（Java 侧 applySel） -->
 
     <com.google.android.material.imageview.ShapeableImageView
         android:id="@+id/image"
@@ -81,6 +80,7 @@
         android:textSize="10sp"
         tools:text="1080p" />
 
+    <!-- R84（③）：name padding 与 adapter_vod 同改 6→4dp＝行高 −8px 单源口径 -->
     <com.google.android.material.textview.MaterialTextView
         android:id="@+id/name"
         android:layout_width="wrap_content"
@@ -90,10 +90,10 @@
         android:layout_alignEnd="@+id/image"
         android:ellipsize="marquee"
         android:gravity="center"
-        android:padding="6dp"
+        android:padding="4dp"
         android:singleLine="true"
         android:textColor="?android:attr/textColorPrimary"
-        android:textSize="16sp"
+        android:textSize="14sp"
         tools:text="蜘蛛人" />
 
 </RelativeLayout>

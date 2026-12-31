@@ -451,12 +451,68 @@
                 <!-- T-145（spec v1.10 拍板 45）：显示设置明细直出——原子页 SettingDisplayActivity 的明细平铺到右栏
                      T-172（C beta13 浅色测试：外观模式行 DOWN/UP 跳出到左列/打开其它行）：给行补显式焦点链，
                      LEFT 回分类列、DOWN/UP 在 pane 内行间移动、末行不跳出 -->
+                                <!-- 2.2.0-B1（SRS §6.6）横版背景入口；round26 从通用设置 paneNetwork 挪入显示设置（刘先生反馈①）：
+                     R78（§12）外观行移除后顺序＝size→backdrop→homeHero→clockToggle；R105（round105-B7）图片尺寸移末行＝backdrop→homeHero→clockToggle→size，backdrop 升首行 UP 自指，LEFT 回分类列 -->
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:id="@+id/backdrop"
+                    style="@style/SettingRow"
+                    android:nextFocusLeft="@+id/catDisplay"
+                    android:nextFocusUp="@+id/backdrop"
+                    android:nextFocusDown="@+id/homeHero">
+                    <com.google.android.material.textview.MaterialTextView
+                        style="@style/SettingRowTitle"
+                        android:text="@string/setting_backdrop" />
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/backdropText"
+                        style="@style/SettingRowValue"
+                        tools:text="Off" />
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <!-- R47（TV 3.0.0-beta5，v4 定案）：首页轮播开关——关/历史/收藏 三选项循环（默认历史），
+                     与横版背景同 pane；横版海报=关 时本行置灰并显示「横版海报已关闭」（所选项保留，恢复后生效）。
+                     焦点：UP 回 backdrop、DOWN 交 clockToggle（R105-B7 行序）、LEFT 回分类列（T-172 规则同 pane 各行）。 -->
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:id="@+id/homeHero"
+                    style="@style/SettingRow"
+                    android:nextFocusLeft="@+id/catDisplay"
+                    android:nextFocusUp="@+id/backdrop"
+                    android:nextFocusDown="@+id/clockToggle">
+                    <com.google.android.material.textview.MaterialTextView
+                        style="@style/SettingRowTitle"
+                        android:text="@string/setting_home_hero" />
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/homeHeroText"
+                        style="@style/SettingRowValue"
+                        tools:text="History" />
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <!-- R72（手测⑨-2）：时间显示开关行——开/关 默认开；点选即生效全站复判（无需重启），
+                     持久化 Prefers；关＝全站右上角时钟 INVISIBLE（占位不塌、右侧留白正常）。
+                     焦点：UP 回 homeHero、DOWN 交 size（R105-B7 末行）、LEFT 回分类列（T-172 规则同 pane 各行）。 -->
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:id="@+id/clockToggle"
+                    style="@style/SettingRow"
+                    android:nextFocusLeft="@+id/catDisplay"
+                    android:nextFocusUp="@+id/homeHero"
+                    android:nextFocusDown="@+id/size">
+                    <com.google.android.material.textview.MaterialTextView
+                        style="@style/SettingRowTitle"
+                        android:text="@string/setting_clock" />
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/clockToggleText"
+                        style="@style/SettingRowValue"
+                        tools:text="On" />
+                </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <!-- R105（round105-B7）：「图片尺寸」自首行移至本 pane 末行（时间显示下面）；
+                     UP 回 clockToggle、DOWN 末行自指、LEFT 回分类列。paneRows() 按 XML 出现顺序
+                     收集＝自动随序，代码零改动。 -->
                 <androidx.appcompat.widget.LinearLayoutCompat
                     android:id="@+id/size"
                     style="@style/SettingRow"
                     android:nextFocusLeft="@+id/catDisplay"
-                    android:nextFocusUp="@+id/size"
-                    android:nextFocusDown="@+id/appearance">
+                    android:nextFocusUp="@+id/clockToggle"
+                    android:nextFocusDown="@+id/size">
                     <com.google.android.material.textview.MaterialTextView
                         style="@style/SettingRowTitle"
                         android:text="@string/setting_size" />
@@ -465,22 +521,6 @@
                         style="@style/SettingRowValue"
                         tools:text="Medium" />
                 </androidx.appcompat.widget.LinearLayoutCompat>
-
-                <androidx.appcompat.widget.LinearLayoutCompat
-                    android:id="@+id/appearance"
-                    style="@style/SettingRow"
-                    android:nextFocusLeft="@+id/catDisplay"
-                    android:nextFocusUp="@+id/size"
-                    android:nextFocusDown="@+id/appearance">   <!-- β13 / T-226 顺带修真错：原指 @+id/display，本页无此 id（全页 nextFocus 目标扫描只这 1 处失效）⇒ 改成自指，与 size 的 nextFocusUp 自指同风格（T-172「末行不跳出」）；T-225 后 DOWN 已由 dispatch 成环接管，此连线属兜底 -->
-                    <com.google.android.material.textview.MaterialTextView
-                        style="@style/SettingRowTitle"
-                        android:text="@string/setting_appearance" />
-                    <com.google.android.material.textview.MaterialTextView
-                        android:id="@+id/appearanceText"
-                        style="@style/SettingRowValue"
-                        tools:text="Auto" />
-                </androidx.appcompat.widget.LinearLayoutCompat>
-
 
             </androidx.appcompat.widget.LinearLayoutCompat>
 
@@ -566,6 +606,8 @@
                         style="@style/SettingRowValue"
                         tools:text="Google" />
                 </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <!-- round26（刘先生反馈①）：backdrop 行已挪至 paneDisplay（显示设置）；此行不再在通用设置出现 -->
 
                 <androidx.appcompat.widget.LinearLayoutCompat
                     android:id="@+id/incognito"

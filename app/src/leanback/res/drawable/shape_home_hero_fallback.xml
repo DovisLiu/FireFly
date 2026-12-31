@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 3.0.0-beta5 / R47-B：轮播深色渐变占位（图源链第④档：无横版缓存、无竖版回落时的承托底；
+     v4 示意 linear-gradient(165deg,#263a5f…#15111a) 折色，色值走 home_hero_fallback_* 成对令牌）。
+     R49／3.0.0-beta6（round48 C 真机 blocker）：angle 145→**135**——API28 GradientDrawable 对
+     <gradient> angle 严格校验“必须 45 的倍数”，145 在开屏 inflate adapter_home_hero 即抛
+     XmlPullParserException→Resources$NotFoundException（CrashActivity）；135 为最近合法档，观感不变。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="135"
+        android:endColor="@color/home_hero_fallback_b"
+        android:startColor="@color/home_hero_fallback_a"
+        android:type="linear" />
+    <!-- R62（v10）：大横海报通栏无圆角，home_hero_radius dimen 已删；占位底改直角。 -->
+</shape>

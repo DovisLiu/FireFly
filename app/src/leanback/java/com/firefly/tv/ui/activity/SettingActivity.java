@@ -11,7 +11,6 @@ import android.text.TextUtils;
 import android.view.KeyEvent;
 import android.view.View;
 
-import androidx.appcompat.app.AppCompatDelegate;
 import androidx.viewbinding.ViewBinding;
 
 import com.firefly.tv.BuildConfig;
@@ -51,6 +50,7 @@ import com.firefly.tv.utils.Clock;
 import com.firefly.tv.ui.dialog.BufferDialog;
 import com.firefly.tv.ui.dialog.ConfigDialog;
 import com.firefly.tv.ui.dialog.DanmakuApiDialog;
+import com.firefly.tv.ui.dialog.BackdropDialog;
 import com.firefly.tv.ui.dialog.DohDialog;
 import com.firefly.tv.ui.dialog.HistoryDialog;
 import com.firefly.tv.ui.dialog.LiveDialog;
@@ -58,6 +58,7 @@ import com.firefly.tv.ui.dialog.MpvConfDialog;
 import com.firefly.tv.ui.dialog.RestoreDialog;
 import com.firefly.tv.ui.dialog.SiteDialog;
 import com.firefly.tv.ui.dialog.UaDialog;
+import com.firefly.tv.utils.BackdropDiscovery;
 import com.firefly.tv.utils.FileUtil;
 import com.github.catvod.utils.Path;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -78,7 +79,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-public class SettingActivity extends BaseActivity implements ConfigListener, SiteListener, LiveListener, DohDialog.Listener, DanmakuListener, UaListener, BufferListener {
+public class SettingActivity extends BaseActivity implements ConfigListener, SiteListener, LiveListener, DohDialog.Listener, DanmakuListener, UaListener, BufferListener, BackdropDialog.Listener {
 
     private ActivitySettingBinding mBinding;
     private Clock mClock;
@@ -142,6 +143,9 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
      * 行序来自容器子 View 的实际顺序 + 可见性过滤 ⇒ 运行时改行显隐（showPane / :481-490 / :663-669）不会失配。
      * 注意：xml 中 paneDisplay 遗留的 3 条 nextFocusUp / 2 条 nextFocusDown 已被本路由截获、不再生效，
      * 本批不删（删它们要动行尾闭合符、风险不对等），留待 β4 焦点批次与其余页面一起清。
+     * R112（round112-项⑥）：显示设置实际入口＝本路由（v9 误改不可达的 SettingDisplayActivity 死页＝
+     * C round110 实测仍回绕根因）——paneDisplay 首行 UP/末行 DOWN 由本路由执行自锁（吃键不移动，
+     * 与 xml 两端自指同口径）；其余 pane 的 β13 回绕保持。
      */
     private void bindRevealKeys() {
         // T-207：本方法保留为空壳（原实现是给 9 个 topRow 各挂一个 OnKeyListener，与下方路由重复）；
@@ -239,9 +243,20 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
             if (focus != null) {
                 List<View> rows = paneRows();
                 int idx = rows.indexOf(focus);
+                // R112（round112-项⑥）：显示设置 pane 两端自锁＝首行 UP/末行 DOWN 吃键不回绕。
+                // C round110 实测 v9 项⑥改在 SDA 原子页（SettingActivity.onDisplay 直出 paneDisplay，
+                // SDA 不可达）＝xml 自指被本路由截获不生效＝真机仍回绕。仅 paneDisplay 自锁，
+                // 其余 pane 的 β13 栏内循环零回退。
+                boolean displayPane = currentPane() == mBinding.paneDisplay;
                 if (idx >= 0) {
                     if (code == KeyEvent.KEYCODE_DPAD_UP) {
                         if (idx == 0) {
+                            if (displayPane) {
+                                // 首行 backdrop 自锁＝吃键原地不动（xml :460 nextFocusUp 自指同口径，
+                                // 路由截获面改判＝真实获焦对象自锁）
+                                logFocusMove(focus, null, 0, true, "pane up selflock");
+                                return true;
+                            }
                             // β13 / T-225（规则变更，A 裁定走方案 A）：右栏首行 UP **回到末行**（栏内循环）。
                             // 出导航从此只保留左列首项那一条出口（SA:202-204 `cat first up -> nav setting`）。
                             // 旧字面 `pane first up -> nav setting` 随本块下线 ⇒ C 复查期望 0 命中。
@@ -258,6 +273,11 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
                     }
                     if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
                         if (idx == rows.size() - 1) {
+                            if (displayPane) {
+                                // R112：末行 size 自锁＝吃键原地不动（xml :514 nextFocusDown 自指同口径）
+                                logFocusMove(focus, null, idx, true, "pane down selflock");
+                                return true;
+                            }
                             // β13 / T-225：末行 DOWN 由「吃键不回绕」改成**回绕首行**，与上面的 UP 成对构成栏内循环。
                             // 旧字面 `pane last down eaten` 随本块下线（C 复查期望 0 命中）。
                             View first = rows.get(0);
@@ -443,6 +463,8 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
 
     private void setOtherText() {
         mBinding.dohText.setText(getDohList()[getDohIndex()]);
+        mBinding.backdropText.setText(BackdropDialog.modeLabelRes(Setting.getBackdropMode()));   // 2.2.0-B1：入口值列＝当前模式
+        updateHomeHeroRow();   // R47：首页轮播入口值列（含横版海报=off 置灰联动）
         mBinding.incognitoText.setText(Setting.getSwitch(Setting.isIncognito()));
     }
 
@@ -499,6 +521,9 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         }
         mBinding.vod.setOnClickListener(this::onVod);
         mBinding.doh.setOnClickListener(this::setDoh);
+        mBinding.backdrop.setOnClickListener(this::onBackdrop);   // 2.2.0-B1（SRS §6.6）
+        mBinding.homeHero.setOnClickListener(this::setHomeHero);   // R47＋R78（§4）：关/推荐/历史 单选弹窗，默认推荐
+        mBinding.clockToggle.setOnClickListener(this::setClockVisible);   // R72（手测⑨-2）：开/关 默认开，点选即生效
         mBinding.live.setOnClickListener(this::onLive);
         mBinding.cache.setOnClickListener(this::onCache);
         mBinding.backup.setOnClickListener(this::onBackup);
@@ -517,7 +542,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.vodPreview.setOnClickListener(this::setVodPreview);   // β19 / T-313（与直播侧同一条接线）
         // T-145（spec v1.10 拍板 45）：右栏 pane 明细直出——点击行为与原子页同源
         mBinding.size.setOnClickListener(this::setSize);
-        mBinding.appearance.setOnClickListener(this::onAppearance);
+        // R78（§12）：外观模式行整行移除——TV 恒定深色，不再读写 theme_mode
         mBinding.engine.setOnClickListener(this::setEngine);
         mBinding.lightweight.setOnClickListener(this::setLightweight);
         mBinding.adaptiveDowngrade.setOnClickListener(this::setAdaptiveDowngrade);
@@ -550,6 +575,27 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     }
 
     /** β19 / T-308~313 批次里的 T-313：点播预览开关——逐句仿 setPreview（翻转＋重绘文字），不新增第二套状态机。 */
+    /**
+     * R72（手测⑨-2）：时间显示开关——开/关 单选（默认开），点选即生效**不需重启**
+     * （Clock.applyVisible 全站复判在世页面；关＝INVISIBLE 占位不塌、右侧留白正常），
+     * 持久化 Prefers（重启后创建页按设置定显隐）。
+     */
+    private void setClockVisible(View view) {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.setting_clock)
+                .setSingleChoiceItems(ResUtil.getStringArray(R.array.select_clock), Setting.isClockVisible() ? 0 : 1,
+                        (dialog, which) -> {
+                            boolean on = which == 0;
+                            Setting.putClockVisible(on);
+                            mBinding.clockToggleText.setText(Setting.getSwitch(on));
+                            Clock.applyVisible();
+                            Log.d("FireFlySetting", "clock visible=" + (on ? 1 : 0));
+                            dialog.dismiss();
+                        })
+                .setNegativeButton(R.string.dialog_negative, null)
+                .show();
+    }
+
     private void setVodPreview(View view) {
         Setting.putVodPreview(!Setting.isVodPreview());
         mBinding.vodPreviewText.setText(Setting.getSwitch(Setting.isVodPreview()));
@@ -690,8 +736,67 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
             @Override
             public void success() {
                 setCacheText();
+                // 2.2.0-B1（SRS §6.6）：清理缓存成功后连带清横版正/负缓存（不动 Glide 之外的其它 Prefers）
+                BackdropDiscovery.clearPrefersCache();
             }
         });
+    }
+
+    private void onBackdrop(View view) {
+        BackdropDialog.show(this);
+    }
+
+    @Override
+    public void onBackdropChanged(String mode) {
+        mBinding.backdropText.setText(BackdropDialog.modeLabelRes(mode));
+        updateHomeHeroRow();   // R47 联动：off＝轮播置灰提示；恢复＝按原选项回亮
+        // 轮播随横版海报开/关强制增减＋互斥行复原——经 history/keep 两条既有刷新路重装配（refreshHero 收口）
+        RefreshEvent.history();
+        RefreshEvent.keep();
+        RefreshEvent.size();      // R62（v10②）：横版 off/on 同改轮播可用态＝尺寸锁定随之切换
+    }
+
+    /**
+     * R47 立项＋R66 单选弹窗＋R78（§4）：弹窗序＝**关/推荐/历史**（select_home_hero 三语），默认推荐；
+     * 当前项选中、点选即生效并 dismiss；横版海报=off 时仍置灰拦截提示、所选项不改写。
+     * 旧值 keep 不在选项面（Setting.getHomeHeroMode 读取即迁移 recommend，链 §45 针）。
+     * 全仓「首页轮播」入口仅此一处（显示子页无该行，链 §39 事实核沿）。
+     */
+    private void setHomeHero(View view) {
+        if (BackdropDiscovery.MODE_OFF.equals(Setting.getBackdropMode())) {
+            Notify.show(getString(R.string.home_hero_locked));
+            Log.d("FireFlySetting", "home hero blocked backdrop=off");
+            return;
+        }
+        String[] opts = ResUtil.getStringArray(R.array.select_home_hero);
+        String cur = Setting.getHomeHeroMode();
+        int sel = Setting.HERO_HISTORY.equals(cur) ? 2 : Setting.HERO_RECOMMEND.equals(cur) ? 1 : 0;
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.setting_home_hero)
+                .setSingleChoiceItems(opts, sel, (dialog, which) -> {
+                    String next = which == 2 ? Setting.HERO_HISTORY : which == 1 ? Setting.HERO_RECOMMEND : Setting.HERO_OFF;
+                    Setting.putHomeHeroMode(next);
+                    updateHomeHeroRow();
+                    Log.d("FireFlySetting", "home hero mode=" + next);
+                    dialog.dismiss();
+                    RefreshEvent.history();   // 两路刷新＝refreshHero 收口：挂载/卸载＋容器互斥（继续观看/收藏行）
+                    RefreshEvent.keep();
+                    RefreshEvent.size();      // R62（v10②）：轮播开/关同步切「有效图片尺寸」小档锁定⇄恢复
+                })
+                .setNegativeButton(R.string.dialog_negative, null)
+                .show();
+    }
+
+    private void updateHomeHeroRow() {
+        boolean locked = BackdropDiscovery.MODE_OFF.equals(Setting.getBackdropMode());
+        mBinding.homeHero.setAlpha(locked ? 0.4f : 1.0f);
+        mBinding.homeHeroText.setText(locked ? R.string.home_hero_locked : heroModeLabelRes(Setting.getHomeHeroMode()));
+        mBinding.size.setAlpha(heroLockSize() ? 0.4f : 1.0f);   // R64：图片尺寸行置灰随轮播/横版两路联动（init/切换均经本法）
+    }
+
+    private static int heroModeLabelRes(String mode) {   // R78（§4）：关/推荐/历史 三档（keep 已由读取迁移消歧）
+        return Setting.HERO_OFF.equals(mode) ? R.string.home_hero_mode_off
+                : Setting.HERO_HISTORY.equals(mode) ? R.string.home_hero_mode_history : R.string.home_hero_mode_recommend;
     }
 
     private void onBackup(View view) {
@@ -755,7 +860,8 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         int currentEngine = config == null ? PlayerSetting.getEngine() : config.engineType;
         int currentRender = config == null ? PlayerSetting.getRender() : config.renderType;
         mBinding.sizeText.setText(size[PlayerSetting.getSize()]);
-        mBinding.appearanceText.setText(ResUtil.getStringArray(R.array.select_appearance)[Setting.getThemeMode()]);
+        // R78（§12）：appearanceText 随外观行移除（TV 恒深色＝无用户选项可显）
+        mBinding.clockToggleText.setText(Setting.getSwitch(Setting.isClockVisible()));   // R72（手测⑨-2）：缺省开＝现行为
         mBinding.engineText.setText(engine[currentEngine]);
         mBinding.renderText.setText(lightweight ? getString(R.string.player_perf_lightweight_takeover) : render[currentRender]);
         mBinding.scaleText.setText(scale[PlayerSetting.getScale()]);
@@ -940,7 +1046,18 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         SettingDecodeActivity.start(this);
     }
 
+    /** R64（round63 根因③）：轮播启用＝「图片尺寸」锁定小档——与 SettingDisplayActivity.heroLockSize 同双条件。 */
+    private boolean heroLockSize() {
+        return !BackdropDiscovery.MODE_OFF.equals(Setting.getBackdropMode())
+                && !Setting.HERO_OFF.equals(Setting.getHomeHeroMode());
+    }
+
     private void setSize(View view) {
+        if (heroLockSize()) {           // R64：内嵌面板同款守卫——置灰行仍拦截＋提示＋账，**不改存储 size**
+            Notify.show(getString(R.string.setting_size_hero_locked));
+            Log.d("FireFlySetting", "size locked hero=on");
+            return;
+        }
         new MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.setting_size)
                 .setSingleChoiceItems(size, PlayerSetting.getSize(), (dialog, which) -> {
@@ -953,25 +1070,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
                 .show();
     }
 
-    private void onAppearance(View view) {
-        // β35 模块 H：外观模式改与 setSize（本文件上一方法）同款的 setSingleChoiceItems——
-        // 自定义 BaseAdapter、dialog_check_item 布局、setItemsCanFocus 三样一并撤除；
-        // 主题刷新逻辑（putThemeMode／setDefaultNightMode／appearanceText）逐字保留。
-        // T-173 旧注释称"TV 默认单选列表在 TV 上不可聚焦"：以图片尺寸弹窗为对照（同宿主同控件、setSize 一直可用），
-        // 遥控器 UP/DOWN/OK 归 C 实测；若聚焦问题回潮，在本弹窗形态内修，不回退高行。
-        String[] items = ResUtil.getStringArray(R.array.select_appearance);
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.setting_appearance)
-                .setSingleChoiceItems(items, Setting.getThemeMode(), (dialog, which) -> {
-                    Setting.putThemeMode(which);
-                    AppCompatDelegate.setDefaultNightMode(which == Setting.MODE_SYSTEM ? AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-                            : which == Setting.MODE_LIGHT ? AppCompatDelegate.MODE_NIGHT_NO : AppCompatDelegate.MODE_NIGHT_YES);
-                    mBinding.appearanceText.setText(items[which]);
-                    dialog.dismiss();
-                })
-                .setNegativeButton(R.string.dialog_negative, null)
-                .show();
-    }
+    // R78（§12）：onAppearance 整条删除——TV 设置页不再提供外观模式；恒深色收口在 App.applyThemeMode（leanback 支路）。
 
     private String getApiStatus() {
         return getString(TextUtils.isEmpty(DanmakuSetting.getEffectiveApiUrl()) ? R.string.none : R.string.yes);

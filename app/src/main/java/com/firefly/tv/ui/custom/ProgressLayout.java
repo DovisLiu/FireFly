@@ -24,6 +24,9 @@ public class ProgressLayout extends RelativeLayout {
     private List<View> mContentViews;
     private View mProgressView;
     private View mEmptyView;
+    // R97（手测④）：起播早期背景层——同 TAG_PROGRESS 哨兵**不入 mContentViews**＝PROGRESS/EMPTY
+    // 态不被 hideView 收走（等待页＝横版背景＋转圈，不黑屏），CONTENT 后由视频面自然覆盖。
+    private View mEarlyBackdrop;
     private State mState;
 
     public ProgressLayout(Context context) {
@@ -50,7 +53,9 @@ public class ProgressLayout extends RelativeLayout {
         mEmptyView = ViewEmptyBinding.inflate(LayoutInflater.from(getContext())).getRoot();
         mEmptyView.setTag(TAG_PROGRESS);
         mEmptyView.setVisibility(GONE);
-        mProgressView = ViewProgressBinding.inflate(LayoutInflater.from(getContext())).getRoot();
+        // R105（round105-C11）：等待层开 protected 钩子——TV 端子类注入品牌动画视图，
+        // 默认仍为 view_progress 圆转圈＝mobile 行为零变化。
+        mProgressView = onCreateWaitView();
         mProgressView.setTag(TAG_PROGRESS);
         mProgressView.setVisibility(GONE);
         LayoutParams params = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -65,6 +70,30 @@ public class ProgressLayout extends RelativeLayout {
         if (child.getTag() == null || !child.getTag().equals(TAG_PROGRESS)) {
             mContentViews.add(child);
         }
+    }
+
+    /**
+     * R97（手测④）：把早期背景挂到**整页最底层**（index 0）。打 TAG_PROGRESS 哨兵＝addView 覆写
+     * 不收进 mContentViews＝三态切换不隐藏它；重复调用幂等（第二次起返回既有层，不换挂）。
+     */
+    public View attachEarlyBackdrop(View backdrop) {
+        if (mEarlyBackdrop != null) return mEarlyBackdrop;
+        backdrop.setTag(TAG_PROGRESS);
+        backdrop.setFocusable(false);
+        addView(backdrop, 0, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        mEarlyBackdrop = backdrop;
+        return backdrop;
+    }
+
+    /** R105（C11）：等待层工厂钩子（子类可替换整页等待视觉；勿依赖子类字段）。 */
+    protected View onCreateWaitView() {
+        return ViewProgressBinding.inflate(LayoutInflater.from(getContext())).getRoot();
+    }
+
+    /** R105（C11）：等待层只读取（子类形态切换用）。 */
+    public View getWaitView() {
+        return mProgressView;
     }
 
     public void showProgress() {

@@ -12,7 +12,10 @@ import android.text.TextUtils;
 import android.text.style.ClickableSpan;
 import android.view.KeyEvent;
 import android.view.View;
+import android.graphics.Canvas;
+import android.widget.FrameLayout;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
 
@@ -33,6 +36,13 @@ import androidx.viewbinding.ViewBinding;
 import android.util.Log;
 
 import com.bumptech.glide.request.transition.Transition;
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.DataSource;
+import com.bumptech.glide.load.engine.GlideException;
+import com.bumptech.glide.request.RequestListener;
+import com.bumptech.glide.request.target.Target;
+import com.firefly.tv.utils.PosterWash;
+import com.firefly.tv.utils.Task;
 import com.firefly.tv.App;
 import com.firefly.tv.Constant;
 import com.firefly.tv.R;
@@ -180,13 +190,14 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
      * BACK 不再读它，也不再补开详情页——栈下本来就压着那张详情页，`finish` 天然回去。
      */
     public static void startFromDetail(Activity activity, String key, String id, String name, String pic, String mark,
-                                       String flag, String episodeUrl) {
+                                       String flag, String episodeUrl, String bgPic) {
         Intent intent = new Intent(activity, VideoActivity.class);
         intent.putExtra("collect", false);
         intent.putExtra("cast", false);
         intent.putExtra("mark", mark);
         intent.putExtra("name", name);
         intent.putExtra("pic", pic);
+        intent.putExtra("bgPic", bgPic == null ? "" : bgPic);   // R93（手测②）：详情已应用横版＝缓冲页同底图
         intent.putExtra("key", key);
         intent.putExtra("id", id);
         intent.putExtra("fromDetail", true);
@@ -194,6 +205,10 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         intent.putExtra("explicitFlag", flag);
         intent.putExtra("explicitEpisodeUrl", episodeUrl);
         activity.startActivity(intent);
+        // R89（β24·R9）：详情页发起的起播转场＝方案 A 淡入淡出（仅淡变，无滑移/缩放/大图重仓；
+        // 系统动画关闭＝直切，规格 R9-4）。start() 通用路不挂（直播切台/其他入口保持现状）。
+        if (animScaleOff(activity)) activity.overridePendingTransition(0, 0);
+        else activity.overridePendingTransition(R.anim.fade_in, R.anim.fade_out);
     }
 
     private static void start(Activity activity, String key, String id, String name, String pic, String mark, boolean collect, boolean cast, String source) {
@@ -241,6 +256,11 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     private String getPic() {
         return Objects.toString(getIntent().getStringExtra("pic"), "");
+    }
+
+    /** R93（手测②）：起播携带的详情横版背景 URL（空＝详情未应用横版，缓冲页回退竖版）。 */
+    private String getBgPic() {
+        return Objects.toString(getIntent().getStringExtra("bgPic"), "");
     }
 
     private String getMark() {
@@ -335,6 +355,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mVod.reset();
         mSourceKeys.clear();   // β35 模块 C 清空时机③＝onNewIntent 换片（对照 mobile :332）
         setIntent(intent);
+        mountEarlyBackdrop();   // R97（手测④）：换片＝早期背景随之换图（已挂载则只刷图源）
         updateNavigationKey();
         checkId();
     }
@@ -353,6 +374,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         setVideoView();
         setViewModel();
         setSeekDownFocus();
+        mountEarlyBackdrop();   // R97（手测④）：早期等待页＝横版背景＋转圈（不黑屏干等首帧）
         checkCast();
         // β4 / T-201（A 案）：「详情页点播放 → 直达播放页且全屏，不再停小窗」。
         // 判据是既有的 `fromDetail` 标记（startFromDetail，:184-187），走的是投屏同一条成熟路径
@@ -1199,12 +1221,222 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         App.post(mR3, 0);
         hideCenter();
         hideError();
+        showBufferCover();   // R89（β24·R8）：准备/缓冲期海报页（首帧 READY→hideProgress 淡出清除）
+    }
+
+    /** R109（round109-项②）：播放中缓冲两态的轻量路＝不起海报底页（bufferWrap/bufferPoster/
+     *  bufferLabel 全不碰）、不切 progressLayout——只点亮透明 view_progress（转圈＋traffic 速度），
+     *  当前视频画面保持可见不遮挡；收口仍走 hideProgress（两路共用，幂等）。 */
+    private void showBufferLight() {
+        mBinding.progress.getRoot().setVisibility(View.VISIBLE);
+        App.post(mR3, 0);
+        hideCenter();
+        hideError();
+    }
+
+    // ── R89（β24·R8/R9）：缓冲海报页＋轻量转场（不动播放冻结链＝纯视图叠层挂点） ──
+
+    private boolean mBufferShown;
+    private boolean mFirstFrameDone;   // R109（round109-项②）：首个 READY＝首帧已过（R8/R9 首帧口径），
+                                       // 此后 STATE_BUFFERING 走轻量叠层，不再弹海报底缓冲页。
+    private final Runnable mBufferDots = new Runnable() {
+        private int n;
+
+        @Override
+        public void run() {
+            n = n % 6 + 1;   // 规格定稿＝6 个点轮流出现（1..6 循环，300ms 低开销）
+            // R97（手测①）：主文字「正在加载中」恒定在 bufferLabel（XML），本 tick **只写定宽点区**
+            // bufferDots（左对齐）＝容器总宽恒定，不再整串重设致 center 左右跳。
+            // R103（round103-5，刘先生口径）：大黑点 ● 改**半角 ASCII '.'**（更轻，不喧宾夺主）。
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < n; i++) sb.append('.');
+            mBinding.bufferDots.setText(sb);
+            App.post(this, 300);
+        }
+    };
+
+    // ── R97（手测④）：起播早期黑屏＝**进页即挂**横版背景（详情/缓冲同图）盖黑底 ──
+    // intent bgPic 优先、空回退 pic；两皆空不挂（无图＝维持原黑底，不引入新黑面占位）。
+    // 挂载走 ProgressLayout.attachEarlyBackdrop（TAG_PROGRESS 哨兵＝不被三态切换隐藏）；首帧起
+    // 视频面在 CONTENT 层自然覆盖＝无黑闪；换片 onNewIntent 重刷图源。失败静默＝不动播放链。
+    private ImageView mEarlyBg;
+    private ImageView mEarlyWash;   // R105（round105-B6）：竖版起播/缓冲底图不裁切＝贴右整高＋左 wash
+    private String mEarlyWashFor = "";
+
+    private void mountEarlyBackdrop() {
+        String url = getBgPic();
+        String src = "bgPic";
+        if (TextUtils.isEmpty(url)) {
+            url = getPic();
+            src = "pic";
+        }
+        if (TextUtils.isEmpty(url)) {
+            Log.d("FireFlyPlay", "early backdrop skip src=none");
+            return;
+        }
+        ensureEarlyLayer();
+        // R105（B6）：无变换装载保原始宽高比（listener 据此判横竖）；显示缩放全交 scaleType。
+        // 新请求先撤旧 wash，防上一片延展层残留串图。
+        if (mEarlyWash != null) mEarlyWash.setVisibility(View.GONE);
+        mEarlyWashFor = url;
+        try {
+            Glide.with(this).load(ImgUtil.getUrl(url)).dontTransform()
+                    .listener(portraitListener(mEarlyBg, mEarlyWash, url, !TextUtils.isEmpty(getBgPic())))
+                    .into(mEarlyBg);
+            Log.d("FireFlyPlay", "early backdrop mount src=" + src + " len=" + url.length());
+        } catch (Throwable ignored) {
+            // 挂图失败＝原黑底，播放链零影响
+        }
+    }
+
+    /** R105（B6）：早期底图双图层（wash 在下、主体在上），哨兵层只挂一次（幂等复挂同 box）。 */
+    private void ensureEarlyLayer() {
+        if (mEarlyBg != null) return;
+        FrameLayout box = new FrameLayout(this);
+        mEarlyWash = new ImageView(this);
+        mEarlyWash.setScaleType(ImageView.ScaleType.FIT_XY);
+        mEarlyWash.setFocusable(false);
+        mEarlyWash.setVisibility(View.GONE);
+        mEarlyBg = new ImageView(this);
+        mEarlyBg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        mEarlyBg.setFocusable(false);
+        box.addView(mEarlyWash, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+        box.addView(mEarlyBg, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+        mBinding.progressLayout.attachEarlyBackdrop(box);
+    }
+
+    /** R105（B6）：横竖分派 listener——横版（或详情已证实横版图 wideSource）＝沿 R8/R9 centerCrop；
+     *  竖版＝FIT_END 贴右整高＋PosterWash 左延展（详情 β11 同源模型），不动其他起播/缓冲链路。 */
+    private RequestListener<Drawable> portraitListener(final ImageView main, final ImageView wash, final String url, final boolean wideSource) {
+        return new RequestListener<Drawable>() {
+            @Override
+            public boolean onLoadFailed(GlideException e, Object model, Target<Drawable> target, boolean isFirstResource) {
+                return false;
+            }
+
+            @Override
+            public boolean onResourceReady(Drawable resource, Object model, Target<Drawable> target, DataSource dataSource, boolean isFirstResource) {
+                if (main != mEarlyBg && !mBufferShown) return false;   // 迟到的早期链不碰缓冲层
+                applyPortraitFit(main, wash, resource, url, wideSource);
+                return false;
+            }
+        };
+    }
+
+    private void applyPortraitFit(ImageView main, ImageView wash, Drawable resource, String url, boolean wideSource) {
+        if (main == null || resource == null) return;
+        int iw = resource.getIntrinsicWidth();
+        int ih = resource.getIntrinsicHeight();
+        boolean portrait = !wideSource && iw > 0 && ih > 0 && iw * 1.05f < ih;
+        if (!portrait) {
+            main.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            if (wash != null && url.equals(mEarlyWashFor)) { wash.setVisibility(View.GONE); wash.setImageDrawable(null); }
+            return;
+        }
+        main.setScaleType(ImageView.ScaleType.FIT_END);
+        if (wash == null) return;
+        if (url.equals(mEarlyWashShown)) { wash.setVisibility(View.VISIBLE); return; }
+        mEarlyWashFor = url;
+        wash.setVisibility(View.GONE);
+        final android.graphics.Bitmap src = bitmapOf(resource);
+        final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        final int posterW = Math.round(iw * (dm.heightPixels / (float) ih));
+        final int seam = dm.widthPixels - posterW;
+        if (src == null || seam <= 2) return;   // 取不到位图/无接缝＝只贴右不延展（黑底沿保）
+        final String tag = url;
+        Task.execute(() -> {
+            PosterWash.Wash w = PosterWash.build(src, 96, dm.widthPixels, seam, 96, 320, 0.5f);
+            runOnUiThread(() -> {
+                if (w == null || !tag.equals(mEarlyWashFor)) return;
+                mEarlyWashShown = tag;
+                wash.setImageBitmap(w.bitmap);
+                wash.setVisibility(View.VISIBLE);
+            });
+        });
+    }
+
+    private String mEarlyWashShown = "";
+
+    private android.graphics.Bitmap bitmapOf(Drawable d) {
+        try {
+            if (d instanceof android.graphics.drawable.BitmapDrawable) return ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
+            int w = d.getIntrinsicWidth();
+            int h = d.getIntrinsicHeight();
+            if (w <= 0 || h <= 0 || (long) w * h > 4000000L) return null;
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(b);
+            d.setBounds(0, 0, w, h);
+            d.draw(c);
+            return b;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** 系统动画关闭（animator_duration_scale≤0）＝零动画直接切换（规格 R9-4 遵循系统设置）。 */
+    private static boolean animScaleOff(android.content.Context ctx) {
+        try {
+            return android.provider.Settings.Global.getFloat(ctx.getContentResolver(),
+                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) <= 0f;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private boolean animOff() {
+        return animScaleOff(this);
+    }
+
+    private void showBufferCover() {
+        if (mBufferShown) return;
+        mBufferShown = true;
+        mBinding.bufferWrap.setAlpha(1f);
+        mBinding.bufferWrap.setVisibility(View.VISIBLE);
+        if (animOff()) {
+            mBinding.bufferDots.setText("......");   // R97＋R103：固定 6 个半角点＝无动画态（主文字已在 bufferLabel）
+        } else {
+            mBinding.bufferDots.setText("");
+            App.post(mBufferDots, 0);
+        }
+        // R93（手测②）：缓冲页底图优先＝详情同横版 bgPic（R9「底图完全相同」视觉前提补全）；空回退竖版 pic
+        String pic = getBgPic();
+        if (TextUtils.isEmpty(pic)) pic = getPic();
+        if (!TextUtils.isEmpty(pic)) {
+            mBinding.bufferPoster.setAlpha(1f);
+            mBinding.bufferPoster.setVisibility(View.VISIBLE);
+            // R105（round105-B6）：缓冲页竖版命中同详情效果——FIT_END 贴右整高＋bufferWash 左延展；
+            // 横版（bgPic 已证实横图）沿 R8/R9 centerCrop 零变化。
+            try {
+                Glide.with(this).load(ImgUtil.getUrl(pic)).dontTransform()
+                        .listener(portraitListener(mBinding.bufferPoster, mBinding.bufferWash, pic, !TextUtils.isEmpty(getBgPic())))
+                        .into(mBinding.bufferPoster);
+            } catch (Throwable ignored) {
+                mBinding.bufferPoster.setVisibility(View.GONE);   // 底图失败＝仅文字提示，不空黑
+            }
+        }
+    }
+
+    private void hideBufferCover() {
+        if (!mBufferShown) return;
+        mBufferShown = false;
+        App.removeCallbacks(mBufferDots);
+        if (animOff()) {
+            mBinding.bufferPoster.setVisibility(View.GONE);
+            mBinding.bufferWrap.setVisibility(View.GONE);
+            return;
+        }
+        mBinding.bufferPoster.animate().alpha(0f).setDuration(220)
+                .withEndAction(() -> mBinding.bufferPoster.setVisibility(View.GONE)).start();
+        // R97（手测①）：淡出单位＝bufferWrap 整容器（label+dots 同进同退，hide-fade 同步律不动）
+        mBinding.bufferWrap.animate().alpha(0f).setDuration(220)
+                .withEndAction(() -> mBinding.bufferWrap.setVisibility(View.GONE)).start();
     }
 
     private void hideProgress() {
         mBinding.progress.getRoot().setVisibility(View.GONE);
         App.removeCallbacks(mR3);
         Traffic.reset();
+        hideBufferCover();   // R89（β24·R8）：首帧/就绪/终态＝海报页淡出清除（失败自愈同路，不残留）
     }
 
     private void showError(String text) {
@@ -1475,14 +1707,26 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mVod.refresh();
     }
 
+    // R89（β24·R9）：返回详情同轻量淡出（finish 单点；系统动画关＝直切）。
+    @Override
+    public void finish() {
+        super.finish();
+        overridePendingTransition(0, animOff() ? 0 : R.anim.fade_out);
+    }
+
     @Override
     protected void onStateChanged(int state) {
         switch (state) {
             case Player.STATE_BUFFERING:
-                showProgress();
+                // R109（round109-项②）：起播首帧前＝海报底缓冲页（R8/R9 全链不动）；首帧后的
+                // 播放中缓冲＝当前视频画面上只叠透明 view_progress（居中转圈＋traffic），不切海报
+                // 底页不遮画面。READY/ENDED 的 hideProgress 对两路同样收敛（幂等无残留）。
+                if (mFirstFrameDone) showBufferLight();
+                else showProgress();
                 mClock.setCallback(null);
                 break;
             case Player.STATE_READY:
+                mFirstFrameDone = true;
                 hideProgress();
                 player().reset();
                 mClock.setCallback(this);

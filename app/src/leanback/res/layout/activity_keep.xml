@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <com.firefly.tv.ui.custom.ProgressLayout
+    <com.firefly.tv.ui.custom.TvProgressLayout
         android:id="@+id/progressLayout"
         android:layout_width="match_parent"
         android:layout_height="match_parent">
@@ -17,11 +17,31 @@
             android:clipToPadding="false"
             android:overScrollMode="never"
             android:paddingStart="24dp"
-            android:paddingTop="@dimen/content_top_inset"
+            android:paddingTop="80dp"
             android:paddingEnd="24dp"
             android:paddingBottom="24dp" />
 
-    </com.firefly.tv.ui.custom.ProgressLayout>
+    </com.firefly.tv.ui.custom.TvProgressLayout>
+
+    <!-- R89（β24·R12）：收藏页左上页名「我的收藏」（三语单源＝home_keep）。位于顶导之下
+         （marginTop 43dp＝屏顶 86px，避让 35dp 顶导常驻层）、内容 paddingStart 对齐 x24dp；
+         非焦点非点击＝不扰 BACK/焦点链与列表滚动，空态（ProgressLayout showEmpty）时仍显示。
+         R91（β24 返修·r90 R12 注记）：页名底 134px 与首排卡顶（旧 56dp＝112px）重叠 ⇒ 列表
+         paddingTop 56→80dp＝首排卡顶 160px＞134px＋间距 26px（1080p density 2 口径）。 -->
+    <com.google.android.material.textview.MaterialTextView
+        android:id="@+id/pageTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_marginStart="24dp"
+        android:layout_marginTop="43dp"
+        android:elevation="6dp"
+        android:focusable="false"
+        android:includeFontPadding="false"
+        android:text="@string/home_keep"
+        android:textColor="?android:attr/textColorPrimary"
+        android:textSize="18sp"
+        android:textStyle="bold" />
 
     <include
         android:id="@+id/navBar"

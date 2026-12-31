@@ -12,11 +12,19 @@ rootProject.file('local.properties').withInputStream {
 // 包文件名与 APK 内版本串都由同一处派生（见本文件末尾 androidComponents 块）⇒ 不留第二个版本号来源。
 // 历史包不改名：已发出的 `FireFly.TV.1.3.0-beta69.apk` 保持原名，新命名从下一个 TV 包起生效。
 ext {
-    tvVersionName = '2.1.1'
-    tvVersionCode = 211
+    tvVersionName = '3.0.0'   // R128 正式版：刘先生授权 3.0.0／300 出包（beta31＝b23dde74 起 beta 线封版；历史 β24–β31 保留不覆盖）
+    tvVersionCode = 300
     phoneVersionName = '2.1.1'
     phoneVersionCode = 211
 }
+
+// round24 / B1-rev3（SRS §0.1-2）：两把内置 TMDB v3 Key 仅构建期注入 BuildConfig——
+// 值只存在于 local.properties（gitignore）或同名环境变量，绝不进仓库、日志、交付件；
+// 非 32 位十六进制一律视为空（退化单 Key／无内置 Key，不崩）。任何分支都不打印值本身。
+def tmdbKeyRawA = ((localProps['FIREFLY_TMDB_DEFAULT_KEY_A'] ?: localProps['FIREFLY_TMDB_DEFAULT_KEY']
+        ?: System.getenv('FIREFLY_TMDB_DEFAULT_KEY_A') ?: System.getenv('FIREFLY_TMDB_DEFAULT_KEY') ?: '') as String).trim()
+def tmdbKeyRawB = ((localProps['FIREFLY_TMDB_DEFAULT_KEY_B'] ?: System.getenv('FIREFLY_TMDB_DEFAULT_KEY_B') ?: '') as String).trim()
+def tmdbKeyHex32 = { k -> k ==~ /[0-9a-fA-F]{32}/ ? k : '' }
 
 android {
     namespace = 'com.firefly.tv'
@@ -29,6 +37,8 @@ android {
         targetSdk libs.versions.targetSdk.get().toInteger()
         versionCode 120
         versionName "1.3.0"
+        buildConfigField "String", "FIREFLY_DEFAULT_TMDB_KEY", "\"${tmdbKeyHex32(tmdbKeyRawA)}\""
+        buildConfigField "String", "FIREFLY_DEFAULT_TMDB_KEY_B", "\"${tmdbKeyHex32(tmdbKeyRawB)}\""
         javaCompileOptions {
             annotationProcessorOptions {
                 arguments = ["room.schemaLocation": "$projectDir/schemas".toString(), "eventBusIndex": "com.firefly.tv.event.EventIndex"]

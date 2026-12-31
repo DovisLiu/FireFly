@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 3.0.0-beta14 / R66（刘先生手测 beta13 八项改良，基线＝round62 v10＋round64 三根因修）：
+     ①大图贴屏幕最右——Hero 挂载态 HomeActivity 把 recycler paddingEnd 24dp→0（同 inset 单点，卸载恢复），
+       root 实测 [48,0][1920,640→600]；②大图压窄右靠＝heroWide 720dp（1440px，2.4:1，屏 x480..1920）＋
+       左侧蒙版加宽（实心段覆到文字区尾缘之后再渐隐，见 HomeHeroMaskView 停靠表），行高 320→300dp（600px）；
+     ③文字区精简＝只留 图形 Logo/文字片名（互斥沿 R54）＋元信息一行，**overview 简介与 eyebrow 位置小标整体删除**；
+     ④浅色主题文字改 hero_ink_* 成对色令牌（深白/浅黑，values＋values-night 成对声明）；
+     ⑤小海报改横版 16:9（100×56dp＝200×112px，圆角 5dp，间距 18dp，一屏约 7 张，超量横向滚动——
+       heroStrip 包 HorizontalScrollView）；竖版 168×224 口径退役。
+     R68（beta15／手测③④再版）：小海报改 **7 列对齐推荐区**＝233×131px（屏宽公式同源）＋gap 32px＋
+       列位 x=48+265i（scrollview 负 margin 起列、strip paddingStart 缓冲边列放大溢出）；上限 7 静止
+       不露半卡；**选中去描边只放大**（放大在 Java 作用图容器，pivot 底缘居中）；三层 clipChildren=false
+       ＋paddingTop 12dp 缓冲＝向上放大不被裁。
+     R72（beta17／round71 FAIL E②＋手测）：选中槽宽 Java 侧改 mSelW 定值（233 槽截宽根因）；
+     Logo 出列独立 heroLogoWrap（opaque 带屏 48..432 内水平居中，容器 192dp）；heroWide 显示矩阵
+     R74（beta18）：容器 192→216dp 满带＋Logo max 208×72dp 放大；heroTitle minHeight 72dp 定带＝meta 恒下移。
+     R78（beta20 §8/§11/§13）：艺术字再放大 ×1.15＝带高 72→83dp（166px）、Glide 目标 432×166、Logo max 216×83dp；
+       带下移 marginTop 48→56→**64dp**×2（R93 手测③再下移 16px＝带屏 128..294，中心 y211）；meta 顶＝128+12+166+12＝**318px**（两行底 ≤386＜strip 顶 422 不压小海报；title mt 6dp＋
+       minHeight 83dp＋meta mt 4→6dp）＝与带底 gap 24px ≥20 沿；小海报行不压（meta 底 ≈382 < 卡顶 392/405 实测交 C）。
+     由 Java applyUpCrop 切 MATRIX（偏上取景），XML centerCrop 仅首帧兜底。
+     退役件沿 R62：heroStage/heroBand/heroLeft/heroRight/heroCenter/heroPortrait/heroDots/heroMore 与
+     「更多」入口、圆点、三图零回潮；图源链与 meta 清洗链在 HomeHeroView。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/homeHeroRoot"
+    android:layout_width="match_parent"
+    android:layout_height="@dimen/home_hero_height"
+    android:clipChildren="false">
+
+    <!-- ① 大横海报：压窄右靠（1440px＝2.4:1）；图源链同 R62（缓存→发现→竖版→占位），centerCrop -->
+    <ImageView
+        android:id="@+id/heroWide"
+        android:layout_width="@dimen/home_hero_wide_w"
+        android:layout_height="match_parent"
+        android:layout_gravity="end"
+        android:background="@drawable/shape_home_hero_fallback"
+        android:contentDescription="@null"
+        android:scaleType="centerCrop" />
+
+    <!-- ② 主题蒙版：自绘四层（实心段覆盖文字区尾缘后渐隐，终点色＝@color/bg_page 深浅自动） -->
+    <com.firefly.tv.ui.custom.HomeHeroMaskView
+        android:id="@+id/heroMask"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- ③-R74（C 退修②＋手测⑥）：艺术字 Logo 独立容器放大——宽 216dp＝432px 恰蒙版实心带
+         （屏 48..480 的 root 视区），Logo 中心＝屏 ≈264（容器起 48 居中于 48..480，A 认可口径）
+         不越渐隐带；maxWidth 208dp＝416px ≤ 容器、maxHeight 72dp＝144px（bindCaption Glide 目标同值
+         416×144）＝明显更醒目；带高 72dp 与 heroTitle minHeight 同值＋Logo 态 title 置 INVISIBLE
+         （R76：非 GONE，GONE 不参与 measure＝占位落空两退同因）⇒meta 恒在片名/艺术字下方 ≥20px 不重叠。R78（§8）：带高/minHeight/maxHeight 同改 83dp＝166px，maxWidth 216dp＝满带 432px。
+         R76（手测②）：marginTop 100→48dp 整体上移＝艺术字带落大海报上半部（屏 96..240，
+         仍居 35dp 顶导 70px 之下不压导航）；文案列同值上移两带恒定。 -->
+    <!-- R103（round103-4，刘先生「艺术字整体向右移一点、向下移一点」）：marginStart 0→8dp＝右移
+         16px（带 [64..496]，右缘入蒙版淡变段 480→1200 前 16px＝α≥235 区，蒙版仍全覆＝不越蒙版）；
+         marginTop 64→68dp＝下移 8px（带屏 136..302，距 meta 顶 318 余 16px 不压；距顶导航底 70
+         余 66px 不出安全区）；容器 216×83dp/Logo Glide 档 432×166/互斥 INVISIBLE 占位律零动。 -->
+    <FrameLayout
+        android:id="@+id/heroLogoWrap"
+        android:layout_width="216dp"
+        android:layout_height="83dp"
+        android:layout_gravity="top|start"
+        android:layout_marginStart="8dp"
+        android:layout_marginTop="68dp">   <!-- R93：带下移 16px；R103：再右 16px／下 8px＝带屏 136..302 -->
+
+        <ImageView
+            android:id="@+id/heroLogo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:adjustViewBounds="true"
+            android:contentDescription="@null"
+            android:maxWidth="216dp"
+            android:maxHeight="83dp"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <!-- ③ 左侧文案区：仅片名＋元信息一行（Logo 已独立居中带，互斥沿 R54，R76 起 title 让位用
+         INVISIBLE 占位）；hero_ink_* 主题成对色。R76（手测②）：marginTop 随 Logo 带 100→48dp
+         同步上移；R78（§13）：marginTop 48→56dp；列内 title 6dp＋minHeight 83dp＋meta 6dp＝两态 meta 顶恒＝112+12+166+12＝302px（gap 24px）；
+         R91（追加 2）：列 marginStart 26→12dp＝三行（title 文字态＋meta＋heroRating）同步左移 28px 对齐艺术字带
+         视觉左缘（列左＝屏 x48+24＝72px；蒙版实心段覆到 x480 仍整列在内；标题文字态与 Logo 图态左缘差收窄）。 -->
+    <LinearLayout
+        android:layout_width="@dimen/home_hero_info_w"
+        android:layout_height="wrap_content"
+        android:layout_gravity="start"
+        android:layout_marginStart="12dp"
+        android:layout_marginTop="64dp"
+        android:orientation="vertical">
+
+        <!-- R74＝Logo 带同高定带（R78 随 §8 同改 83dp）；R76＝Logo 态改 INVISIBLE（非 GONE）保占位＝两态列布局
+             逐字恒定，meta 永不横穿 Logo。R97（手测⑦）：文字态在 83dp 带内下移 12px（paddingTop 6dp）；
+             R103（round103-4）：6dp→**12dp**＝再下移 12px（r97 起累计 24px）——带占位 166px 恒定
+             （minHeight 含 padding）＝meta 顶 318/两行底 ≈370 账面不动；文字新界 top 164..底 ≈236＜318
+             不压不截断；艺术字带位置只按 round103-4 上一条独立移（互不影响）。 -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/heroTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:paddingTop="12dp"
+            android:minHeight="83dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/hero_ink_title"
+            android:textSize="28sp"
+            android:textStyle="bold"
+            tools:text="心诉" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/heroMeta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/hero_ink_sub"
+            android:textSize="13sp"
+            tools:text="2026 · 中国大陆 · 剧情 / 犯罪 · 12/36集" />
+
+        <!-- R89（β24·R7）：元信息第 2 行＝评分徽标行（[TMDB徽标] x.x · [豆徽标] x.x，各自缺则省，
+             全缺整行 GONE 不留空）；徽标为代码自绘 BadgeDrawable（ImageSpan 嵌入，零图片素材）。
+             两行账：meta 顶 302＋line1≈31＋gap 6＋line2≈31 ⇒ 底 ≈370＜小海报卡顶（hero 底锚算）不重叠。 -->
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/heroRating"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/hero_ink_sub"
+            android:textSize="13sp"
+            android:visibility="gone"
+            tools:text="TMDB 7.3 · 豆 8.1" />
+    </LinearLayout>
+
+    <!-- ⑤ 底部小海报行：横版 16:9（200×112px）圆角 5dp 间距 18dp，≤9 张一屏约 7 张、超量横向滚动；
+         卡与选中/删除态视觉在 HomeHeroView 代码构建。
+         R84（③）：marginBottom 10→4dp＝收拢容器底部空档（带 612px 后 strip 下探，空档 51→~23px）。
+         R84（⑦）：负 margin −18→−24dp ＋ paddingStart 18→24dp **成对**＝列位 48+265i 逐字不变，
+         viewport 左缘 12→0px＝首卡选中 1.10× 左溢 11px 完整可见（旧被 recycler 内容缘 48 处裁回根因）。 -->
+    <HorizontalScrollView
+        android:id="@+id/heroStripScroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_marginStart="-24dp"
+        android:layout_marginEnd="0dp"
+        android:layout_marginBottom="4dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        tools:ignore="NegativeMargin"
+        android:scrollbars="none">
+
+        <!-- R95（N4 真根因）：heroStrip 即 x48 裁层——ViewGroup.dispatchDraw 的 padding 裁剪常量
+             CLIP_TO_PADDING_MASK＝FLAG_CLIP_TO_PADDING|FLAG_PADDING_NOT_NULL，**与 clipChildren 无关**
+             （历轮只查 clipChildren 六层全 false 判「非裁剪缺陷」即漏在这条独立通路）：strip paddingStart
+             48＋clipToPadding 默认 true＝首卡选中槽 [37..293] 左溢 11px 在 padding 盒缘 x48 直切（r94 树
+             scrollX=0、右缘 293 锚定布局全对而像素 x48＝此层坐实）。补 false＝溢出入 padding 区照常绘制；
+             列位 48+265i/滚动/命中零变化。复宣 helper＋geom48 只读账为 belt-and-suspenders。 -->
+        <LinearLayout
+            android:id="@+id/heroStrip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:baselineAligned="false"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:orientation="horizontal"
+            android:paddingStart="24dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="18dp"
+            tools:ignore="RtlSymmetry" />
+    </HorizontalScrollView>
+
+</FrameLayout>

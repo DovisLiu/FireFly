@@ -85,6 +85,7 @@ public class HistoryActivity extends BaseActivity implements HistoryAdapter.OnCl
         mBinding.recycler.setHasFixedSize(true);
         mBinding.recycler.setItemAnimator(null);
         mBinding.recycler.setAdapter(mAdapter = new HistoryAdapter(this));
+        com.firefly.tv.ui.custom.RatingWatch.attach(mBinding.recycler);   // R93（手测⑦）：历史页评分预刷新
         mBinding.recycler.setLayoutManager(new GridLayoutManager(this, Product.getColumn()));
         mBinding.recycler.addItemDecoration(new SpaceItemDecoration(Product.getColumn(), 16));
     }

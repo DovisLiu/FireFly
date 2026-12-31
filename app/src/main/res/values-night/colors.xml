@@ -77,6 +77,9 @@
 
     <!-- T-146（Round 36 ⑥）：详情页刊名/辅文字色（与 values/ 成对声明，详情页恒深底故同值） -->
     <color name="detail_title">#FFFFFFFF</color>
+    <!-- R66（手测④）：夜间值＝深底白字（与旧 detail_* 视觉一致） -->
+    <color name="hero_ink_title">#FFFFFFFF</color>
+    <color name="hero_ink_sub">#CCFFFFFF</color>
     <color name="detail_sub">#CCFFFFFF</color>
 
     <!-- β20 / T-319＋T-323：详情页焦点/状态 token 的**深色档**（浅色档在 values/colors.xml，成对镜像）。
@@ -96,5 +99,13 @@
     <color name="detail_glass_text">#F2FFFFFF</color>
     <!-- β21 / T-326 简介聚焦提亮文字与行尾箭头（与 values/ 成对同值：恒深海报底，不随主题翻）。 -->
     <color name="detail_desc_focus_text">#FFFFFFFF</color>
+    <!-- R30 / 2.2.0-beta8（刘先生「选中态红色实心更醒目」）：详情页**状态色**——收藏已选中/换源展开的
+         图标 tint；light 用 600 级红保证浅玻璃底可读，night 用 A200 亮红。成对定义，勿单侧缺值。 -->
+    <color name="detail_state_active">#FFFF5252</color>
     <color name="detail_desc_arrow_hidden">#00FFFFFF</color>
+    <!-- R47：与 values/colors.xml 同值成对（恒深底浮层） -->
+    <color name="home_hero_fallback_a">#263A5F</color>
+    <color name="home_hero_fallback_b">#15111A</color>
+    <color name="home_hero_frame">#33FFFFFF</color>
+
 </resources>

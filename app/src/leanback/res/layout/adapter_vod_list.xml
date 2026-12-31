@@ -6,8 +6,7 @@
     android:layout_height="wrap_content"
     android:background="@drawable/shape_vod_list"
     android:focusable="true"
-    android:focusableInTouchMode="true"
-    android:foreground="@drawable/selector_vod">
+    android:focusableInTouchMode="true">   <!-- R78（§9）：焦点外框 selector_vod foreground 退役＝统一「底缘 1.10×＋加粗」（Java 侧 applySel） -->
 
     <androidx.appcompat.widget.LinearLayoutCompat
         android:layout_width="match_parent"
@@ -35,7 +34,7 @@
                 android:layout_height="wrap_content"
                 android:singleLine="true"
                 android:textColor="?android:attr/textColorPrimary"
-                android:textSize="16sp"
+                android:textSize="14sp"
                 tools:text="蜘蛛人" />
 
             <com.google.android.material.textview.MaterialTextView

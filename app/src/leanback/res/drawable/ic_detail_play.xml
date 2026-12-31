@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- R31 / 2.2.0-beta9（刘先生「播放三角还是不够大，感觉没有被修复」）：leanback 详情页专用实心三角。
+     根因＝ic_widget_play 的 path 只占视口 8..19（宽 11/24、高 14/24），bounds 放大到 48px 实际三角仅 ≈18×23px。
+     本件 path 充满视口（M4,2v20l19,-10z＝宽 19/24、高 20/24）⇒ 24dp（48px）档下三角实测 ≈38×40px，
+     与收藏星（≈33px）/换源漏斗（≈27–30px）同视觉量级且略大。ic_widget_play 本体与其别处引用不动；
+     着色仍走播放胶囊 android:drawableTint=detail_button_text。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M4,2v20l19,-10z" />
+</vector>

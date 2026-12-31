@@ -1,6 +1,7 @@
 package com.firefly.tv.ui.custom;
 
 import android.annotation.SuppressLint;
+import android.view.ViewGroup;
 
 import androidx.leanback.widget.FocusHighlight;
 import androidx.leanback.widget.HorizontalGridView;
@@ -39,5 +40,9 @@ public class CustomRowPresenter extends ListRowPresenter {
         ViewHolder vh = (ViewHolder) holder;
         vh.getGridView().setFocusScrollStrategy(strategy);
         vh.getGridView().setHorizontalSpacing(ResUtil.dp2px(spacing));
+        // R78（§9）：Holder 底缘 pivot 1.10× 会向行上缘溢出约 (h×0.10)＝行容器放行不裁（推荐/历史两行同款）
+        vh.getGridView().setClipChildren(false);
+        vh.getGridView().setClipToPadding(false);
+        ((ViewGroup) vh.getGridView().getParent()).setClipChildren(false);   // 行容器（RowView）同样放行
     }
 }

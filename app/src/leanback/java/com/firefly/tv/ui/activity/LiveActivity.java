@@ -103,7 +103,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     private View mFocus2;
     private Runnable mR0;
     private Runnable mR1;
-    private Runnable mR2;
+    // R122（round122-项②）：mR2（网速条轮询）随 view_progress 等待层整退＝品牌层无网速显示
     private Runnable mR3;
     private Runnable mR4;
     private Runnable mR5;
@@ -188,7 +188,6 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
         mHides = new ArrayList<>();
         mR0 = this::setSelected;
         mR1 = this::hideControl;
-        mR2 = this::setTraffic;
         mR3 = this::hideInfo;
         mR4 = this::hideUIAuto; // T-174：自动隐藏走抑制版（面板态不自动收起）
         mR5 = this::applyPreview;
@@ -715,15 +714,13 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
 
     @Override
     public void showProgress() {
-        mBinding.progress.getRoot().setVisibility(View.VISIBLE);
-        App.post(mR2, 0);
+        mBinding.brandWait.setVisibility(View.VISIBLE);   // R122（round122-项②）：品牌等待动画单层（无圆转圈/无网速条/无叠加）
         hideCenter();
         hideError();
     }
 
     private void hideProgress() {
-        mBinding.progress.getRoot().setVisibility(View.GONE);
-        App.removeCallbacks(mR2);
+        mBinding.brandWait.setVisibility(View.GONE);   // R122：起播 ready/错误态统一收起；计数复位防串页残留
         Traffic.reset();
     }
 
@@ -778,11 +775,6 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     private void hideInfo() {
         mBinding.widget.bottom.setVisibility(View.GONE);
         App.removeCallbacks(mR3);
-    }
-
-    private void setTraffic() {
-        Traffic.setSpeed(mBinding.progress.traffic);
-        App.post(mR2, 1000);
     }
 
     private void setR1Callback() {
@@ -1495,7 +1487,7 @@ public class LiveActivity extends PlaybackActivity implements GroupAdapter.OnCli
     protected void onDestroy() {
         mClock.release();
         Source.get().exit();
-        App.removeCallbacks(mR0, mR1, mR2, mR3, mR4, mR5);
+        App.removeCallbacks(mR0, mR1, mR3, mR4, mR5);
         super.onDestroy();
     }
 }

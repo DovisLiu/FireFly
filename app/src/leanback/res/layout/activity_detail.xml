@@ -47,7 +47,6 @@
         android:scaleType="fitCenter"
         tools:src="@tools:sample/backgrounds/scenic" />
 
-
     <!-- 实时预览（spec §3.3 v1.9）：静音试看，未出画保留锁定海报，出画淡入 -->
     <TextureView
         android:id="@+id/preview"
@@ -79,7 +78,7 @@
             android:indeterminate="true" />
     </FrameLayout>
 
-    <com.firefly.tv.ui.custom.ProgressLayout
+    <com.firefly.tv.ui.custom.TvProgressLayout
         android:id="@+id/progressLayout"
         android:layout_width="match_parent"
         android:layout_height="match_parent">
@@ -89,6 +88,7 @@
              墨迹 93px ⇒ 墨迹顶边 = 316 + (133.6−93)/2 = **336.3px**（判据 325–365 ✓）。
              146dp 时是 312.3px（差 12.7px 出带）——片名从 64sp 收到 50sp 后行盒内留白变薄，顶边跟着上浮，
              这一段必须用 paddingTop 补回来； paddingBottom 24dp→0 保持（T-185 首屏五项 bounds 全落 1080 内）。
+             【R32 勘正】paddingBottom 0→32dp（见 :170 属性注）：只扩可滚域，首屏不受影响，T-185 判据维持。
              整链预算见 build/r40-budget-out.txt；**Round 41 改锚 C 的 beta25 真机 bounds**（确认态源卡实测顶 952、
              本轮 −12px ⇒ 940..1068 ≤1070 ✓；模型累加口径的 1068.6/974.6 均已作废，不再作绝对判据）。
              β19 / T-309（刘先生：「左边的文字部分可适当向上移，为下方的选集留出空间」）——本块五处间距**同批**收紧：
@@ -111,17 +111,81 @@
              收 38dp 后改后底 **1069px ≤1070**（距屏底 11px 余量，六类简介/人员行样本全达标），
              片名顶边 276→200px＝仍在顶栏（底 104px）下方 96px 不遮挡；字号/行高/卡高/简介 3 行/各处块间距一字未动。
              测算与断言：Test/evidence/round6-v201b3/b3-r2-budget-out.txt（FAILS=0）。 -->
+        <!-- 2.2.0-beta4 / R26（刘先生 2026-12-26「详情页留更多空间给背景，整体文字和容器要向下移，让选集行在详情页
+             的最下方，把原本给换源的空取消掉，换源可向下播，不显示在详情页的首屏上，再压缩出一点空间」＋当日复看
+             追加口径：行容器压垂直 padding、间距再紧一档、简介压 2 行、节省全加顶部）——终值：
+             paddingTop **100→231dp**（＋262px）；容器垂直 padding 12→8dp×两行（−32px，左右 12dp 保持标题起点对齐）；
+             间距 meta 8→4、descWrap 6→3、按钮 16→10、flagRow 15→10、episodeRow 15→10（−26px）；
+             desc maxLines 3→**2**（弹层仍全文；行盒实测 42.67px/行 ⇒ −85px→按 2 行 85px 计）；
+             sourceRowWrap 同档（margin 10dp＋paddingVertical 8dp，GONE 不计首屏预算）。
+             锚点＝真机 dump（round9 08-detail-source1-open 满内容态分段行盒；round25 probe-av5 Logo 态
+             nameWrap 128px＝文字态+11px）。推演（满内容＝简介满 2 行＋credits＋多线路）：
+             内容段 117+45+128+100+96+96＝**582px** ⇒ episodeRow 底 ＝ 2×231+582 ＝ **1044px** ∈ 判据带
+             [1020,1065]、Logo 态 **1055 ≤1070**；片名顶 **462px** ≥导航底 104px（留白 358px＝背景空间拉满）；
+             换源展开态底 1044+20+120＝**1184px＞1080＝首屏不再为换源留空**，取焦由 RecyclerView
+             requestChildRectangleOnScreen 自动滚进可视（scroll match_parent＋clipToPadding=false；
+             layerVisible/within/层表未动）。不动清单：pill/circle 40dp、chip/选集卡 22dp、源卡 44dp、
+             全部字号、nameLogo 360×64dp、mPic/mWashGen/DetailBg/PosterWash/scrim、焦点路由；
+             容器变矮后聚焦放大无裁切（clipToPadding 默认 true 下 76px 槽 ≥44px chip＋焦点态位移余量，待 C 复核）。
+             本值系双 dump 锚点推演初值（可行带 paddingTop 219–238dp），**待 C 真机实测后微调**。预算表详见交付件 §一。 -->
+        <!-- 2.2.0-beta5 / R27＋追加令（同日）终值：按钮组**迁入 titleRow 与标题同排**（按钮不再独占一行，内容 −100px）；
+             间距再档 meta 3dp／descWrap 2dp／flag·episode 8dp；paddingTop **231→292dp**；换源 sourceRowWrap **移出
+             ScrollView** 改底部悬浮覆盖层（gravity bottom＋marginStart 52dp＋elevation 8dp，见 :488 注释）⇒
+             满内容 episodeRow 底推演 2×292＋470＝**1054px** ∈[1050,1068]、Logo 态 1065 ≤1070；标题顶 584px；
+             层表 buttons 顶置（日志 row0=buttons、row1=desc）。预算表与 bounds 判据见 r27 交付 §三/§三b；
+             本值待 C 真机实测微调。 -->
+        <!-- 2.2.0-beta7 / R29（刘先生复看 beta6 三项）终值：
+             ①flag/episode 容器 paddingVertical 8→**4dp**＋行 marginTop 8→**6dp**（行高 76→60px，chip/选集卡 22dp 不动；
+               行与 recycler 加 clipChildren/clipToPadding=false 防 4dp 档聚焦环裁切，sourceRowWrap 同档）；
+             ②paddingTop **292→296dp**（592px）：内容段 文字态＝117＋43＋126＋76＋76＝438→扣 margin 后见 r29 交付逐项表，
+               episodeRow 底 文字态 **1022**、Logo 态（行高 160） **1065**，双双落 [1020,1065] ≤1070；标题顶 592px；
+             ③换源覆盖层加 **layout_alignParentBottom=true**（父 ProgressLayout＝RelativeLayout，layout_gravity 被忽略＝
+               beta6 C 实测落屏顶 [104,0][1728,120] 根因）＋bind 开头强制 GONE/复位 mSourceRowOpen（DetailActivity），
+               仅「换源」按钮可展开。 -->
+        <!-- R30 / 2.2.0-beta8（刘先生 8 项，详见 round30 交付件）：
+               ①nameLogo 上限 **576×96dp**（再放大 20%；文字态 44sp/580dp 不动）；
+               ②线路/选集/换源三容器 paddingVertical **2dp**、marginTop **4dp**、paddingHorizontal **18dp**（12→18，两侧留白）；
+               ③换源块**撤销悬浮覆盖层**回内容流（episodeRow 之下），点「换源」显形后允许整体下翻取焦；
+               ④beta7 的 clipChildren/clipToPadding=false（5 处）全部**移除**＝恢复默认裁剪，
+                 治「焦点环/卡片溢出右缘盖住固定标题」；仅 ScrollView 自身 :149 clipToPadding=false 保留（滚动进 padding 需要）；
+               ⑤简介聚焦 **textStyle 加粗**（Java 侧切换）＋行尾箭头改双 chevron `ic_detail_desc_more2`；
+               ⑥播放三角 **detail_play_icon=20dp**（与收藏/换源 16dp 图标同视觉大小，仅详情页 play 用）；
+               ⑦收藏选中/换源展开改**红色实心**（`detail_state_active` 成对 token；换源常态改空心 `ic_detail_source_idle`）；
+               ⑧paddingTop 296→**293dp**（两态预算：文字态底 992、Logo 态底 1067 ≤1068）。 -->
+        <!-- R31 / 2.2.0-beta9（刘先生 beta8 复看两项，详见 round31 交付件）：
+             ①点换源显形后 ScrollView **自动下滚刚好距离**（sourceRowWrap 底＋16dp 余量入屏，@dimen/detail_source_scroll_gap），
+               收起时**回展开前 scrollY** 不残留偏移（DetailActivity toggle/close）；本版起页面整体上翻为预期行为。
+             ②播放三角改 leanback 专用满视口件 **ic_detail_play**（path M4,2v20l19,-10z 占 19/24×20/24）＋detail_play_icon
+               20→**24dp**——beta8「没变大」根因＝ic_widget_play path 只占视口 11/24×14/24，bounds 放大不显大。 -->
+        <!-- R39-B：293→300dp（+14px）——#credits/#desc 两行移除后按新预算重锚：
+            满内容文字态 episodeRow 底推演 ≈988、Logo 态 ≈1063 ≤1070（换源展开结算后 wrap 底仍 1048，
+            「delta≡可滚上限−64px 恒差」账不随容器加大回退，见 round39 交付预算表与 r39-budget-probe.log）。 -->
+        <!-- R45-A／3.0.0-beta4（刘先生 2026-12-27 定档，round45 A）：
+            paddingTop 300→**321dp**（＋42px）——「去介绍行后选集下方留空，整体向下调，
+            未开换源时选集容器贴页面最下方」：满内容文字态 episodeRow 底 948→**990**、Logo 态 1023→**1065**
+            （≤1068/1070 硬界不越；首屏五项整组随 paddingTop 下移 42px，片名顶边距导航底 104px 仍余 538px，
+            无顶裁）。换源展开滚后 wrap 底＝1080−16−120−32＋16＋120＝**1048 ≤1056，恒等式与 paddingTop 无关**；
+            delta≡可滚域−64px 恒差账不动；短内容（无 flag 行）文字态基线 958（990−32，见 r45 交付 §预算）。
+            余 90px 底部空档＝「贴页面最下方」与「不越 1068」的折中上限（再下移则 Logo 态越界）。 -->
+        <!-- R97（手测2）：paddingTop 321→**271dp**（−50dp＝−100px）——按钮行自 titleRow 迁出独立成行
+            ＋100px（行高 80＋marginTop 20…行 80＋margin 10＋flagRow 8→10dp 合计 100px）与顶距 −100px **对消**：
+            文字态 episodeRow 底 **990**、Logo 态 **1065** 双态账面不动（≤1068/1070 硬界沿保）；
+            片名顶 642→**542px** 上移 100px（距导航底 104px，余量更大，无顶裁）。详见 round97 交付预算表。 -->
         <ScrollView
             android:id="@+id/scroll"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
             android:paddingStart="52dp"
-            android:paddingTop="100dp"
+            android:paddingTop="271dp"
             android:paddingEnd="@dimen/detail_content_padding_end"
             android:overScrollMode="never"
             android:scrollbars="none"
-            android:paddingBottom="0dp">
+            android:paddingBottom="0dp"><!-- R37 / 问题①之二：R32 的静态 32dp **收回 0dp**（刘先生「关换源后空出很多」＝
+            关闭态可滚域被静态底 padding 放大 64px，焦点下移可多滚留白）。改为**动态**：仅换源展开时由
+            DetailActivity#setSourceScrollPad 加 detail_source_scroll_pad(32dp)，收起/重绑归 0；
+            原 R32 注（0→32dp＝换源容器 marginBottom(32px)＋焦点框余量并入可滚域，clipToPadding=false
+            仅扩滚动范围、首屏五项不受影响）口径由本注取代，展开态可滚域数值账不变。 -->
 
             <androidx.appcompat.widget.LinearLayoutCompat
                 android:layout_width="match_parent"
@@ -137,18 +201,62 @@
                      textSize **48sp→44sp**（现值 48sp 系 β29/T-325 定档，本行独立记录，上方原注不改）。
                      行盒比值 2.672px/sp ⇒ 48sp≈128px（真机 `b63-detail-switch.xml` 实测 name 高 **129px**）
                      → 44sp≈**118px**，片名行省 **约 11px**；GA 项待真机复核。 -->
-                <com.google.android.material.textview.MaterialTextView
-                    android:id="@+id/name"
-                    android:layout_width="wrap_content"
+                <!-- 2.2.0-B2 rev3（新 SRS §1.3）：#name 包进 nameWrap，叠 #nameLogo（默认 gone、不可聚焦不可点击）。
+                     Logo 上限 360×64dp＝不高于现 44sp 片名行高（118px），标题区高度预算不变、不推挤下方卡行 ≤1070。
+             R29 / 2.2.0-beta7（刘先生「Logo 小」）：上限改 **480×80dp**（960×160px）——AV5 实测原图比 385:128 ⇒
+             160 高时宽约 481px，按钮组起点 x≈104+481+48＝**633**（beta6 约 537），组尾 ≈1059、
+             极宽档 104+960+48+426＝1538 均 ≤1768 不越屏；Logo 态行高 128→160（+32px），预算联动见 R29 注释块。 -->
+                <!-- R27 / 2.2.0-beta5（刘先生 2026-12-26 实测定案「标题小，应该有空间把三个按钮移到一行，
+                     和标题这一排居中对齐，离标题留点空，不要太靠右」）：标题行＝nameWrap＋按钮组**同排**，
+                     gravity=center_vertical 垂直居中；按钮组 marginStart 24dp（48px）紧接标题、**不用 weight 推右**。
+                     防顶出屏：name 加 maxWidth 580dp（1160px：104+1160+48+按钮组实测 ≈426px＝右缘 ≤1738＜内容右界 1768，
+                     ellipsize=end 生效）；nameLogo 360dp（720px）档天然更短。行高＝max(文字 117／Logo 128, 按钮 80)
+                     ＝标题主导，**按钮不再占独立行**（内容净省 100px＝按钮行 80＋marginTop 20）。
+                     层表连带（P0）：视觉序 buttons→desc→flag→episode→source，LAYERS 前两层互换、
+                     edgeFrom 双向路由与日志 row= 序号同步重排（DetailActivity，见 r27 交付 §焦点）。 -->
+                <androidx.appcompat.widget.LinearLayoutCompat
+                    android:id="@+id/titleRow"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:fontFamily="@font/misans"
-                    android:letterSpacing="-0.06"
-                    android:singleLine="true"
-                    android:textColor="@color/detail_title"
-                    android:textSize="44sp"
-                    android:textStyle="bold"
-                    tools:text="海贼王" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                <FrameLayout
+                    android:id="@+id/nameWrap"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content">
+
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/name"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:fontFamily="@font/misans"
+                        android:letterSpacing="-0.06"
+                        android:singleLine="true"
+                        android:maxWidth="580dp"
+                        android:textColor="@color/detail_title"
+                        android:textSize="44sp"
+                        android:textStyle="bold"
+                        tools:text="海贼王" />
+
+                    <ImageView
+                        android:id="@+id/nameLogo"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:adjustViewBounds="true"
+                        android:clickable="false"
+                        android:contentDescription="@null"
+                        android:focusable="false"
+                        android:maxWidth="@dimen/detail_logo_max_width"
+                        android:maxHeight="@dimen/detail_logo_max_height"
+                        android:scaleType="fitCenter"
+                        android:visibility="gone"
+                        tools:visibility="visible" />
+                </FrameLayout>
+
+                        
+                </androidx.appcompat.widget.LinearLayoutCompat>
 
                 <!-- ②元信息**合并一行**（β20 / T-318，09 §二/§三：备注／更新进度 · 画质 · 类型 · 年份 · 地区 · 站点）。
                      改前是两行（score+type 一行、meta 一行，beta48 真机实测 36px＋33px＋间距 8px＝77px）；
@@ -159,10 +267,19 @@
                      该格有 remarks 才显示、无则 GONE（绑定逻辑见 DetailActivity#bind）。
                      β22 / T-327 补值：本行容器宽 match_parent→**@dimen/detail_text_max_width**（右界 1304px），
                      与人员行/简介同宽＝文字区三段统一"上窄"，列表区（选集/源列表）仍满宽"下宽"。 -->
+                <!-- R39-B（TV 计划 §2.1.3，刘先生 3.0 口径）：本行升格为**「影片介绍」唯一入口**——
+                     容器加 id=metaRow＋focusable/clickable（ENTER/点击开弹窗）；行尾追加 metaMore
+                     「影片介绍>>」（文案＋ic_detail_desc_more2 双箭头，常态透明占位/聚焦提亮，与旧 desc 同款观感）；
+                     tmdbScore＝TMDB 评分独立小标签（仅 rating>0，**不覆盖** score 位站点 remarks）。
+                     层表原 L_DESC 改挂本行（L_META）；#credits/#desc 两行文字块本批整体移除（见下方 R39 删块注）。 -->
                 <androidx.appcompat.widget.LinearLayoutCompat
+                    android:id="@+id/metaRow"
                     android:layout_width="@dimen/detail_text_max_width"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="3dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:focusableInTouchMode="true"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -177,6 +294,20 @@
                         tools:text="已完结"
                         tools:visibility="visible" />
 
+                    <!-- R39-B：TMDB 评分独立小标签（★ x.x），仅 meta.rating>0 时 VISIBLE，与 remarks 并存 -->
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/tmdbScore"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:singleLine="true"
+                        android:textColor="@color/detail_sub"
+                        android:textSize="@dimen/detail_text_meta"
+                        android:textStyle="bold"
+                        android:visibility="gone"
+                        tools:text="★ 8.4"
+                        tools:visibility="visible" />
+
                     <com.google.android.material.textview.MaterialTextView
                         android:id="@+id/type"
                         android:layout_width="wrap_content"
@@ -189,88 +320,102 @@
 
                     <com.google.android.material.textview.MaterialTextView
                         android:id="@+id/meta"
-                        android:layout_width="0dp"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="12dp"
-                        android:layout_weight="1"
                         android:ellipsize="end"
+                        android:maxWidth="@dimen/detail_meta_max_width"
                         android:singleLine="true"
                         android:textColor="@color/detail_sub"
                         android:textSize="@dimen/detail_text_meta"
-                        tools:text="2022 · 日本 · 更新至 1142 集 · 电影天堂" />
+                        tools:text="豆瓣 7.9 · 2022 · 日本" />
+
+                    <!-- R43-A2（刘先生命名口径）：入口＝字面「影片介绍>>」恒显示（三语串已带 >>），
+                         不再挂 ic_detail_desc_more2＋selector_desc_arrow（失焦透明箭头）——两属性本批移除，
+                         meta 去 weight=1 后本件**紧跟元数据文字**（整体左移，右界仍 ≤1304px）。
+                         焦点态整行加粗提亮仍由 Java setMetaRowBold 承担；资源三件保留不复用（R39 注沿用）。 -->
+                    <com.google.android.material.textview.MaterialTextView
+                        android:id="@+id/metaMore"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:contentDescription="@string/detail_desc_more"
+                        android:focusable="false"
+                        android:singleLine="true"
+                        android:text="@string/detail_meta_more"
+                        android:textColor="@color/selector_desc_text"
+                        android:textSize="@dimen/detail_text_meta" />
                 </androidx.appcompat.widget.LinearLayoutCompat>
 
-                <!-- ②b 人员行（β20 / T-318，09 §二：导演：X · 演员：A/B/C…，12.5sp 单行省略）。
-                     数据源 Vod#getDirector / #getActor（bean 已有字段，见 Vod.java:195-205）；
-                     **两者皆空则 GONE 且不留空白**（09 §七.2），显隐由 DetailActivity#bind 控。
-                     β21 / T-327：宽度 wrap_content＋maxWidth 500dp（同简介口径）⇒ 长名单**换行不压海报**，
-                     上限 2 行、再长省略号；T-325：marginTop 4→6dp、字号随 detail_text_meta 到 13.5sp。 -->
-                <!-- β33 / 详情页 v2 第五条（刘先生「导演演员控制在一行，一行排不下的加上省略号，
-                     并和下方的内容介绍合并成一个容器」）：credits＋desc 收进 `descWrap`（vertical）。
-                     容器宽 **wrap_content**（不写死 600dp）⇒ 保持改前实测口径：credits/desc 各自 wrap＋maxWidth 600dp，
-                     撑满时右界 1304（真机 `b63-detail-switch.xml` 实测 `[104,470][1304,543]`／`[104,567][1304,695]`），
-                     短简介时 `desc` 的行尾箭头仍贴文字尾而不跳到行右界（若容器定宽会位移，故不这么写）。
-                     块顶间距＝原 credits 的 marginTop 6dp（12px）上移到容器；两子块 marginTop→0（省下的 24px 见测算 §3.2）。
-                     credits 由 2 行改 **1 行＋省略号**（实测省 37px），完整名单改由简介弹层承载（§六③(a)）。
-                     显隐：代码 bind 里 credits／desc 各按空串 GONE，**两者皆空 ⇒ descWrap GONE 不留空洞**（比照 :967 flagRow 口径）。
-                     焦点仍只给 desc（credits 未声明 focusable＝默认不可聚焦）⇒ 层表 L_DESC 不用改。 -->
-                <!-- ④简介（β21 / T-328：**恢复 3 行**＋省略号，点击弹层保留；T-326 **去按钮化**＝
-                     任何状态无底色/无边框/无外发光——删掉 beta49 的 background=selector_detail_pill 与 padding；
-                     焦点提示改用**文字提亮到 100% 白＋行尾小箭头**（textColor=selector_desc_text、
-                     drawableEnd=ic_detail_desc_more 由 selector_desc_arrow 控显隐：常态透明占位、聚焦 100% 白）。
-                     T-327：宽度 wrap_content＋maxWidth=@dimen/detail_text_max_width（500dp＝右界 1104px，
-                     beta49 真机海报左缘实测 1155px 前留 51px）⇒ 超长在块内换行、不压海报。
-                     T-325：字号 @dimen/detail_text_meta/desc 12.5→13.5sp、marginTop 8→12dp。
-                     行距 multiplier 1.26＝排版口径 1.7（行高=字号×1.7）÷默认行盒系数 1.35，beta49 已标定。
-                     仍可聚焦、OK/点击弹居中可滚动全文弹层；空简介 GONE 且不可聚焦（bind 控）。 -->
+                <!-- R97（手测2）：按钮组自 titleRow **整块迁出**落 metaRow 之下、flagRow 之上＝视觉/焦点序
+                     title→meta→buttons→flag→episode→rowSource（DetailActivity LAYERS/edgeFrom/日志 row= 同步：
+                     row0=meta、row1=buttons）。buttonRow marginTop 10dp＋flagRow 8→10dp＝按钮行↔meta/flag
+                     间距略大于 flag↔episode 8dp；去原 marginStart 24dp（独立行左缘对齐内容起点）。
+                     预算：内容＋100px（行 80＋margin 20）⇔ scroll paddingTop 321→271dp（−100px）＝文字态
+                     episodeRow 底 990、Logo 态 1065 **双态账面不动**（≤1068/1070 硬界沿）；片名顶 642→542px
+                     上移 100px，距导航底 104px 余 438px 无压顶、无越屏。三钮 id/尺寸/背景/行内 margin 原样。 -->
                 <androidx.appcompat.widget.LinearLayoutCompat
-                    android:id="@+id/descWrap"
+                    android:id="@+id/buttonRow"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:orientation="vertical">
+                    android:layout_marginTop="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
-                    <!-- β35（刘先生 2026-10-31 拍板方案 1）：**去掉行尾箭头**。β34 给 credits 挂的
-                         `drawableEnd=ic_detail_desc_more` ＋ `drawableTint=selector_desc_arrow` ＋ `drawablePadding 6dp`
-                         是**静态属性** ⇒ _arrow_ 常态全透明但**仍占位**（12dp 图标＋6dp padding＝≈36px），
-                         于是**所有片**的导演演员行可用文字宽从 1200px 掉到约 1164px，名单长的会提前截断。
-                         基线核对（`git show HEAD:…` 而非只读当前文件）：credits 原本**没有** drawablePadding，
-                         那三个 drawable 属性＋contentDescription 全是 β34 引入 ⇒ 本行连 padding 一起摘。
-                         **保留** `textColor=@color/selector_desc_text`（其常态档就是改前的 `detail_sub` #CCFFFFFF ⇒
-                         常态零变化；聚焦提亮到 `detail_desc_focus_text` #FFFFFFFF 是"可点"的**唯一**视觉线索）。
-                         **双入口的代码逻辑（creditsEntry／layerVisible／layerEntry／layerOf／早退／关窗回焦）一行未动。** -->
-                    <com.google.android.material.textview.MaterialTextView
-                        android:id="@+id/credits"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:contentDescription="@string/detail_desc_more"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:maxWidth="@dimen/detail_text_max_width"
-                        android:textColor="@color/selector_desc_text"
-                        android:textSize="@dimen/detail_text_meta"
-                        android:visibility="gone"
-                        tools:text="导演：某某 · 演员：甲 / 乙 / 丙"
-                        tools:visibility="visible" />
+                            <com.google.android.material.textview.MaterialTextView
+                                android:id="@+id/play"
+                                android:layout_width="wrap_content"
+                                android:layout_height="@dimen/detail_btn_pill_height"
+                                android:background="@drawable/selector_detail_button"
+                                android:drawableStart="@drawable/ic_detail_play"
+                                android:drawablePadding="@dimen/detail_btn_icon_gap"
+                                android:drawableTint="@color/detail_button_text"
+                                android:focusable="true"
+                                android:focusableInTouchMode="true"
+                                android:gravity="center"
+                                android:paddingStart="16dp"
+                                android:paddingEnd="16dp"
+                                android:stateListAnimator="@null"
+                                android:text="@string/detail_play"
+                                android:textColor="@color/detail_button_text"
+                                android:textSize="@dimen/detail_text_pill"
+                                android:textStyle="bold" />
 
-                    <com.google.android.material.textview.MaterialTextView
-                        android:id="@+id/desc"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:contentDescription="@string/detail_desc_more"
-                        android:drawableEnd="@drawable/ic_detail_desc_more"
-                        android:drawablePadding="6dp"
-                        android:drawableTint="@color/selector_desc_arrow"
-                        android:ellipsize="end"
-                        android:focusable="true"
-                        android:focusableInTouchMode="true"
-                        android:lineSpacingMultiplier="1.26"
-                        android:maxLines="3"
-                        android:maxWidth="@dimen/detail_text_max_width"
-                        android:textColor="@color/selector_desc_text"
-                        android:textSize="@dimen/detail_text_desc"
-                        tools:text="简介内容简介内容简介内容简介内容简介内容简介内容简介内容简介内容简介内容简介内容简介内容简介内容简介内容。" />
-                </androidx.appcompat.widget.LinearLayoutCompat>
+                            <ImageView
+                                android:id="@+id/keep"
+                                android:layout_width="@dimen/detail_btn_circle"
+                                android:layout_height="@dimen/detail_btn_circle"
+                                android:layout_marginStart="24dp"
+                                android:background="@drawable/selector_detail_button"
+                                android:contentDescription="@string/detail_keep"
+                                android:focusable="true"
+                                android:focusableInTouchMode="true"
+                                android:padding="8dp"
+                                android:src="@drawable/ic_detail_keep_off"
+                                android:tint="@color/detail_button_text"
+                                tools:src="@drawable/ic_detail_keep_off" />
+
+                            <ImageView
+                                android:id="@+id/source"
+                                android:layout_width="@dimen/detail_btn_circle"
+                                android:layout_height="@dimen/detail_btn_circle"
+                                android:layout_marginStart="24dp"
+                                android:background="@drawable/selector_detail_button"
+                                android:contentDescription="@string/detail_source"
+                                android:focusable="true"
+                                android:focusableInTouchMode="true"
+                                android:padding="8dp"
+                                android:src="@drawable/ic_detail_source_idle"
+                                android:tint="@color/detail_button_text" />
+                                        </androidx.appcompat.widget.LinearLayoutCompat>
+
+                <!-- R39-B（TV 计划 §2.1.3，刘先生 3.0 新口径「主界面去掉人员行与简介文字块，元数据行末尾加
+                     『影片介绍>>』整行入口」）：**本批删除 #credits 人员行与 #desc 简介块及外层 descWrap 容器**
+                     （连带下线：β33 双入口 creditsEntry、β34 credits 接棒、R30 聚焦加粗监听、R32 desc paddingEnd
+                     18dp、maxLines 2 截断——完整名单与全文一律进影片介绍弹窗）。释放账面 ≈126px
+                     （credits 单行 37＋desc 两行 85＋容器 marginTop 4，满内容文字态），全部让给三容器加大
+                     （R39 顶注①）。`ic_detail_desc_more2`／`selector_desc_arrow`／`selector_desc_text` 三个资源
+                     **保留**并被 #metaRow 行尾入口复用（非无害遗留）；`detail_desc_more` 字符串沿用为 contentDescription。 -->
 
                 <!-- ⑤播放 + 收藏 + 换源（β20 / T-316：三钮**同高同态**；β22 / A 追加：整体加大一档；
                      β32 / T-334：再放大一号，行间距 +8px＝本行 marginTop 12→16dp）。
@@ -282,59 +427,8 @@
                      三钮背景统一 selector_detail_button（聚焦=发光环+焦点底——**外发光按刘先生 2026-10-30 指示暂停，
                      保留 beta49 现行、不返工不加强**；常态=模拟玻璃），
                      胶囊文字色 color/detail_button_text（聚焦深字/常态白字），圆钮图标 tint 同表。 -->
-                <androidx.appcompat.widget.LinearLayoutCompat
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <com.google.android.material.textview.MaterialTextView
-                        android:id="@+id/play"
-                        android:layout_width="wrap_content"
-                        android:layout_height="@dimen/detail_btn_pill_height"
-                        android:background="@drawable/selector_detail_button"
-                        android:drawableStart="@drawable/ic_widget_play"
-                        android:drawablePadding="@dimen/detail_btn_icon_gap"
-                        android:drawableTint="@color/detail_button_text"
-                        android:focusable="true"
-                        android:focusableInTouchMode="true"
-                        android:gravity="center"
-                        android:paddingStart="16dp"
-                        android:paddingEnd="16dp"
-                        android:stateListAnimator="@null"
-                        android:text="@string/detail_play"
-                        android:textColor="@color/detail_button_text"
-                        android:textSize="@dimen/detail_text_pill"
-                        android:textStyle="bold" />
-
-                    <ImageView
-                        android:id="@+id/keep"
-                        android:layout_width="@dimen/detail_btn_circle"
-                        android:layout_height="@dimen/detail_btn_circle"
-                        android:layout_marginStart="24dp"
-                        android:background="@drawable/selector_detail_button"
-                        android:contentDescription="@string/detail_keep"
-                        android:focusable="true"
-                        android:focusableInTouchMode="true"
-                        android:padding="8dp"
-                        android:src="@drawable/ic_detail_keep_off"
-                        android:tint="@color/detail_button_text"
-                        tools:src="@drawable/ic_detail_keep_off" />
-
-                    <ImageView
-                        android:id="@+id/source"
-                        android:layout_width="@dimen/detail_btn_circle"
-                        android:layout_height="@dimen/detail_btn_circle"
-                        android:layout_marginStart="24dp"
-                        android:background="@drawable/selector_detail_button"
-                        android:contentDescription="@string/detail_source"
-                        android:focusable="true"
-                        android:focusableInTouchMode="true"
-                        android:padding="8dp"
-                        android:src="@drawable/ic_vod_filter_on"
-                        android:tint="@color/detail_button_text" />
-                </androidx.appcompat.widget.LinearLayoutCompat>
+                <!-- R27 / 2.2.0-beta5（刘先生定案）：本按钮容器整块**迁移**进顶部 titleRow 与标题同排（不复制、
+                     三钮 id/尺寸/背景 selector_detail_button/marginStart 24dp 全部原样，仅去 marginTop、宽 match→wrap）。 -->
 
                 <!-- ⑥「线路」标题**与选项同行**（β20 / T-317，09 §二：标题独占的 36px＋marginTop 全省）。
                      标题为**静态文字、不可聚焦、不进焦点链**（09 §五）；TextView 默认 focusable=false，此处不另声明。
@@ -354,9 +448,10 @@
                     android:id="@+id/flagRow"
                     android:layout_width="@dimen/detail_list_max_width"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="15dp"
+                    android:layout_marginTop="10dp"
                     android:background="@drawable/shape_group_container"
-                    android:padding="12dp"
+                    android:paddingVertical="6dp"
+                    android:paddingHorizontal="18dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -375,7 +470,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:clipToPadding="false"
+
                         android:orientation="horizontal"
                         android:overScrollMode="never"
                         android:scrollbars="none"
@@ -392,9 +487,10 @@
                     android:id="@+id/episodeRow"
                     android:layout_width="@dimen/detail_list_max_width"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="15dp"
+                    android:layout_marginTop="8dp"
                     android:background="@drawable/shape_group_container"
-                    android:padding="12dp"
+                    android:paddingVertical="6dp"
+                    android:paddingHorizontal="18dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -418,13 +514,14 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:clipToPadding="false"
+
                         android:overScrollMode="never"
                         android:scrollbars="none"
                         tools:itemCount="10" />
                 </androidx.appcompat.widget.LinearLayoutCompat>
-
-                <!-- β19 / T-311（刘先生选 B，定稿）：换源＝**页内底部横排源列表**，形态逐条照 1.1.0
+                <!-- β19 / T-311（刘先生选 B）→ **R27b 改覆盖层**（round27 追加令 P0，见 r27 交付）：源列表**移出 ScrollView**、
+                     与 ScrollView 平级悬浮于屏底（左 104px 与选集行同缘、bottom 16dp、elevation 8dp＞progressLayout 不抢加载层）。
+                     形态仍逐条照 1.1.0
                      （`git show 619e991:.../activity_video.xml` 的 `@id/quick`：位于集数行之下的滚动区最末、
                      `HorizontalGridView`、默认 gone、`marginBottom=16dp`）；数据用现成的跨站搜索名单，
                      不新增网络请求。显隐由 DetailActivity#toggleSourceRow 控（非空才显示 ⇒ 单源时保持 gone），
@@ -441,10 +538,11 @@
                     android:id="@+id/sourceRowWrap"
                     android:layout_width="@dimen/detail_list_max_width"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="15dp"
+                    android:layout_marginTop="8dp"
                     android:layout_marginBottom="16dp"
                     android:background="@drawable/shape_group_container"
-                    android:padding="12dp"
+                    android:paddingVertical="6dp"
+                    android:paddingHorizontal="18dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:visibility="gone">
@@ -464,15 +562,24 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:clipChildren="false"
-                        android:clipToPadding="false"
+                        
                         android:overScrollMode="never"
                         android:scrollbars="none"
                         tools:itemCount="4"
                         tools:listitem="@layout/adapter_source" />
                 </androidx.appcompat.widget.LinearLayoutCompat>
 
+                <!-- R27b / round27 追加令（刘先生 P0）：本块已整体**移出 ScrollView**，改为与 ScrollView 平级的**底部悬浮覆盖层**
+                     （根 FrameLayout 尾、`</ScrollView>` 之后）⇒ 展开/收起**不再改变 ScrollView 任何 padding/高度/滚动位置**，
+                     标题/meta/简介/按钮/flagRow/episodeRow bounds 逐项不变（原「页内底部横流/向下滚取焦」口径作废，见 r27 交付 §覆盖层）。
+                     【R30 勘正】本块已按刘先生要求**移回 ScrollView 内容流**（本注释之后即闭合处），悬浮层口径自 β30 起不再适用。 -->
+
             </androidx.appcompat.widget.LinearLayoutCompat>
         </ScrollView>
-    </com.firefly.tv.ui.custom.ProgressLayout>
+
+                <!-- R30 / 2.2.0-beta8（刘先生「点换源后压住线路和选集容器，应在选集容器下，整体页面下翻后可选择源」）：
+                     换源块**撤销 R27b 覆盖层**，移回 ScrollView 内容流 episodeRow 之下（与线路/选集同宽同 padding）；
+                     默认 gone、bind 开头复位不变；点「换源」显形后首卡取焦⇒页面**允许整体下翻**（本次用户明确要求），
+                     收起/BACK 回原位、回焦 source 按钮。r27 交付 §三b 的「悬浮屏底」口径由本节取代。 -->
+    </com.firefly.tv.ui.custom.TvProgressLayout>
 </FrameLayout>

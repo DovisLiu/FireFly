@@ -11,6 +11,7 @@ import com.bumptech.glide.Glide;
 import com.firefly.tv.Product;
 import com.firefly.tv.bean.Keep;
 import com.firefly.tv.databinding.AdapterVodRectBinding;
+import com.firefly.tv.utils.BackdropDiscovery;
 import com.firefly.tv.utils.EpisodeNameUtil;
 import com.firefly.tv.utils.ImgUtil;
 import com.firefly.tv.utils.ResUtil;
@@ -77,6 +78,8 @@ public class KeepPresenter extends Presenter {
     @Override
     public void onBindViewHolder(@NonNull Presenter.ViewHolder viewHolder, Object object) {
         Keep item = (Keep) object;
+        // R114（round114-项④）：收藏卡根 keyed tag（同 VodPresenter 口径＝bind 覆盖防脏）。
+        viewHolder.view.setTag(com.firefly.tv.R.id.tag_vod, com.firefly.tv.ui.base.VodTag.of(item));
         ViewHolder holder = (ViewHolder) viewHolder;
         setClickListener(holder.view, item);
         holder.binding.name.setText(item.getVodName());
@@ -87,12 +90,17 @@ public class KeepPresenter extends Presenter {
         // β8 R1＋R2＋R3（乙案）：vodShowRemarks 非空→显原文（不清洗不截断，与 β35 现状逐字一致）；
         // 该列空→回落详情页选集格同款 episodeLabel（角标与详情页同字样，无集号也上屏）；再为空才 GONE。
         String label = show == null || show.isEmpty() ? EpisodeNameUtil.episodeLabel(item.getVodRemarks()) : show;
-        holder.binding.year.setText(label);
+        // R89（β24·R10）：收藏非历史容器＝左上角标一律取消（label 仅保留解析不占位）；
+        // 右上＝唯一评分角标（site 节点；Keep 无源侧评分列＝0 起跳豆瓣→TMDB→0）。
+        holder.binding.year.setText("");
         // β8 裁2：显隐判据走 `trim().isEmpty()`（任一档取到的文本若是纯空白就不留空胶囊），setText 仍是未 trim 原值⇒与详情页逐字一致。
         // 不用 String.isBlank()：那是 API 30＋，本包 minSdk 24、电视 Android 9／API 28，属 β27 同型的运行期 NoSuchMethodError 坑。
-        holder.binding.year.setVisibility(label.trim().isEmpty() ? View.GONE : View.VISIBLE);
+        holder.binding.year.setVisibility(View.GONE);
         holder.binding.site.setVisibility(View.GONE);
-        holder.binding.remark.setVisibility(View.GONE);
+        // R89（β24·R10）：右上唯一评分角标＝remark 节点（与 VodRectHolder 同单源同节点）；无评分显 0 不隐藏。
+        holder.binding.remark.setText(BackdropDiscovery.scoreText(item.getVodName(), 0d));
+        holder.binding.remark.setTag(com.firefly.tv.R.id.rating_watch_name, item.getVodName());   // R93（手测⑦）
+        holder.binding.remark.setVisibility(View.VISIBLE);
         // T-303：删除态遮罩的可见性重绑与 HistoryPresenter:81 同一写法（同一视觉＝同一节点语义）。
         holder.binding.delete.setVisibility(!delete ? View.GONE : View.VISIBLE);
         ImgUtil.load(item.getVodName(), item.getVodPic(), holder.binding.image);

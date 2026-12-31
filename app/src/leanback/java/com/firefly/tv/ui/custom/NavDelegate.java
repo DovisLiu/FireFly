@@ -16,7 +16,7 @@ import com.firefly.tv.ui.activity.SearchActivity;
 import com.firefly.tv.ui.activity.SettingActivity;
 import com.firefly.tv.ui.activity.VodActivity;
 import com.firefly.tv.ui.dialog.HistoryDialog;
-import com.firefly.tv.ui.dialog.SiteDialog;
+import com.firefly.tv.ui.activity.KeepActivity;
 import com.firefly.tv.utils.Notify;
 import com.firefly.tv.utils.PermissionUtil;
 import com.firefly.tv.utils.ResUtil;
@@ -67,8 +67,9 @@ public class NavDelegate implements TopNavView.OnNavListener {
     }
 
     @Override
-    public void onNavSource() {
-        SiteDialog.create().show(activity);
+    public void onNavKeep() {   // R78（§2）：收藏页入口；片源弹窗不再挂顶导（各页 MENU 键行为不动）
+        if (self(R.id.nav_keep)) return;
+        KeepActivity.start(activity);
     }
 
     @Override

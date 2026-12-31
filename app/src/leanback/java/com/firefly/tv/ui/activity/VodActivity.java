@@ -34,7 +34,6 @@ import com.firefly.tv.ui.custom.CustomVerticalGridView;
 import com.firefly.tv.ui.custom.NavOverlay;
 import com.firefly.tv.ui.custom.TopNavView;
 import com.firefly.tv.ui.custom.NavDelegate;
-import com.firefly.tv.ui.dialog.SiteDialog;
 import com.firefly.tv.ui.fragment.FolderFragment;
 import com.firefly.tv.utils.Clock;
 import com.firefly.tv.utils.KeyUtil;
@@ -392,8 +391,8 @@ public class VodActivity extends BaseActivity implements SiteListener, TypeAdapt
     }
 
     @Override
-    public void onNavSource() {
-        SiteDialog.create().show(this);
+    public void onNavKeep() {   // R78（§2）：片源入口→收藏页（顶导不再弹片源窗）
+        KeepActivity.start(this);
     }
 
     /** T-210（扩围）：片源回调落库，与首页/搜索页同一条留痕串，C 只靠 logcat 判「回调进来了」。 */

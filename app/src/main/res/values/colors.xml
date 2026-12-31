@@ -7,6 +7,8 @@
          brand_primary_container #DDE3E9(L=0.772) ↔ brand_on_primary_container #2F343A(L=0.032) ＝ 8.06。
          深色镜像见 values-night/colors.xml 同名 token。 -->
     <color name="brand_primary">#4E5359</color>
+    <!-- R105（C10）：品牌靛底＝桌面图标/TV Banner/启动等待层共用纯色 -->
+    <color name="brand_indigo">#2E3478</color>
     <color name="brand_on_primary">#FFFFFF</color>
     <color name="brand_primary_container">#DDE3E9</color>
     <color name="brand_on_primary_container">#2F343A</color>
@@ -145,6 +147,9 @@
          浅色模式同样是深底，故两主题取等值；改为 token 后布局内**不再有硬编码白字**（基线 2 行 → 0 行），
          后续"全站深浅色走查"若需分档只改这里，不用回布局。 -->
     <color name="detail_title">#FFFFFFFF</color>
+    <!-- R66（手测④）：首页轮播文字成对色——浅色页底 #DBE4EB 上 detail_* 全白不可读 ⇒ hero_ink_* 随主题成对（浅值深墨） -->
+    <color name="hero_ink_title">#14161A</color>
+    <color name="hero_ink_sub">#3A424A</color>
     <color name="detail_sub">#CCFFFFFF</color>
 
     <!-- β20 / T-319＋T-323（交接包/09 §四，刘先生 2026-10-30 定稿）：点播详情页**一套**焦点/状态 token，
@@ -178,5 +183,14 @@
     <!-- β21 / T-326 简介"去按钮化"：聚焦提示＝文字提亮到 100% 白（无底色/无边框/无发光），
          行尾小箭头同色；常态仍是全页统一的 detail_sub（80% 白）。详情页恒深底 ⇒ 两主题同值、成对声明。 -->
     <color name="detail_desc_focus_text">#FFFFFFFF</color>
+    <!-- R30 / 2.2.0-beta8（刘先生「选中态红色实心更醒目」）：详情页**状态色**——收藏已选中/换源展开的
+         图标 tint；light 用 600 级红保证浅玻璃底可读，night 用 A200 亮红。成对定义，勿单侧缺值。 -->
+    <color name="detail_state_active">#FFE53935</color>
     <color name="detail_desc_arrow_hidden">#00FFFFFF</color>
+    <!-- R47（TV 3.0.0-beta5 首页轮播）：Hero 装饰色日夜同值成对（恒深底浮层族 on_dark_* 同族规则）——
+         占位渐变两端（v4 示意 linear-gradient 折色）＋卡片描边白 20%。 -->
+    <color name="home_hero_fallback_a">#263A5F</color>
+    <color name="home_hero_fallback_b">#15111A</color>
+    <color name="home_hero_frame">#33FFFFFF</color>
+
 </resources>
