@@ -65,7 +65,7 @@ public class Setting {
     /**
      * R47（TV 3.0.0-beta5，首页轮播 v4 定案）＋R78（beta20 首页大修 §4）：轮播来源三选项
      * **off/recommend/history，默认 recommend（推荐）**。旧存储值 {@code keep}（收藏轮播随首页收藏容器
-     * 退役）读取时**自动迁移映射为 recommend 并回写**，不落非法态；非法值同样回落 recommend。
+     * 退役）读取时**自动迁移映射为 recommend 并回写**，不落非法态；非法值同样回落默认（R130＝history）。
      * 与横版海报联动在 UI/装配侧收口：{@code backdrop_mode=off} 时轮播**强制关**（本键不改写、所选项保留，
      * 恢复横版海报后自然生效）。
      */
@@ -76,12 +76,14 @@ public class Setting {
     public static final String HERO_KEEP = "keep";
 
     public static String getHomeHeroMode() {
-        String mode = Prefers.getString("home_hero_mode", HERO_RECOMMEND);
+        // R130（round130-项②）：全新安装默认由「recommend」改「history」（刘先生规格 §2.2）；
+        // 已存 recommend/history/off 逐字保持原值；旧 keep 迁移语义沿 R78 不动＝随改版非放宽。
+        String mode = Prefers.getString("home_hero_mode", HERO_HISTORY);
         if (HERO_KEEP.equals(mode)) {          // R78（§4）：旧「收藏轮播」值读取即迁移为推荐（回写落盘）
             Prefers.put("home_hero_mode", HERO_RECOMMEND);
             return HERO_RECOMMEND;
         }
-        return HERO_OFF.equals(mode) || HERO_HISTORY.equals(mode) ? mode : HERO_RECOMMEND;
+        return HERO_OFF.equals(mode) || HERO_HISTORY.equals(mode) || HERO_RECOMMEND.equals(mode) ? mode : HERO_HISTORY;
     }
 
     public static void putHomeHeroMode(String mode) {
@@ -284,5 +286,16 @@ public class Setting {
 
     public static void putNoticeFirstShown() {
         Prefers.put("noticeFirstShown", true);
+    }
+
+    // R130（round130-项③.1）：stage=4 一次性活动按 noticeId 判重的已弹标识（String，默认空）；
+    // 判重只看本键——与 noticeFirstShown 解耦＝已看过旧版无 id 寄语（noticeFirstShown=true）的
+    // 用户升级后仍能收到首个带 noticeId 活动（规格 §1.4）
+    public static String getNoticeShownId() {
+        return Prefers.getString("noticeShownId", "");
+    }
+
+    public static void putNoticeShownId(String id) {
+        Prefers.put("noticeShownId", id);
     }
 }

@@ -358,7 +358,7 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
     }
 
     private void setAdapter() {
-        mHistoryAdapter = new ArrayObjectAdapter(mPresenter = new HistoryPresenter(this));
+        mHistoryAdapter = new ArrayObjectAdapter(mPresenter = new HistoryPresenter(this, heroEnabled() ? 7 : 0));   // R130（round130-项①）：轮播启用＝历史竖区强制 7 列小档（与推荐容器同尺）；轮播=关/横版=off＝0 用户档
         // 标题与行按数据有无动态插拔（规格 §3.1：无内容整行隐藏），顺序=历史→收藏→推荐
     }
 
@@ -640,7 +640,7 @@ public class HomeActivity extends BaseActivity implements SiteListener, ConfigLi
         // R47 容器互斥（R78 §1 矩阵）：轮播=历史且历史非空 ⇒ 本行整体不挂；其余态历史行恒显示（推荐轮播下方＝历史容器）
         boolean heroCovers = heroWants(Setting.HERO_HISTORY, !items.isEmpty());
         dropSection(R.string.home_history, mHistoryAdapter);   // 先按旧适配器清场，再 renew（次序不可倒）
-        if (renew) mHistoryAdapter = new ArrayObjectAdapter(mPresenter = new HistoryPresenter(this));
+        if (renew) mHistoryAdapter = new ArrayObjectAdapter(mPresenter = new HistoryPresenter(this, heroEnabled() ? 7 : 0));   // R130（round130-项①）：轮播启用＝历史竖区强制 7 列小档（与推荐容器同尺）；轮播=关/横版=off＝0 用户档
         // T-163（拍板 50，beta7 重复多出一栏）之根治续：R60（手测③ beta10 真机重复/丢标题）改为
         // **按身份幂等重建**——先清掉本区标题与 HistoryPresenter 系全部旧行（不分相邻位置，孤行/残行
         // 无从残留），再按数据有无与互斥决定是否重挂；空数据＝整行隐藏（规格 §3.1）＝标题也不留。

@@ -70,7 +70,9 @@ public class PlayerSetting {
     }
 
     public static int getSize() {
-        return Math.clamp(Prefers.getInt("size", 2), MIN_SIZE, MAX_SIZE);
+        // R130（round130-项②）：安装默认改「小」（0＝7 列 233×310）——旧默认 2 在新机上年播开启下
+        // 历史/推荐容器档位不一致；已存值用户不受影响（只改无存储回退值）。
+        return Math.clamp(Prefers.getInt("size", 0), MIN_SIZE, MAX_SIZE);
     }
 
     public static void putSize(int size) {

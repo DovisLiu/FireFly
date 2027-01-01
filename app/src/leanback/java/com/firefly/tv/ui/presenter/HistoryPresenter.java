@@ -20,11 +20,16 @@ import com.firefly.tv.utils.ResUtil;
 public class HistoryPresenter extends Presenter {
 
     private final OnClickListener listener;
+    // R130（round130-项①）：窄列强制档＝7 时历史竖卡与推荐容器（HomeActivity.addGrid heroEnabled 分支
+    // ＝space dp48＋dp16×6、7 列 233×310 口径）同尺；0＝按 PlayerSetting 用户档位（轮播=关/横版=off 路）。
+    // 旧默认/用户档非小⇒列少卡大＝首页焦点 DOWN 移不进历史竖海报区（A 已核根因）。
+    private final int forcedColumn;
     private int width, height;
     private boolean delete;
 
-    public HistoryPresenter(OnClickListener listener) {
+    public HistoryPresenter(OnClickListener listener, int forcedColumn) {
         this.listener = listener;
+        this.forcedColumn = forcedColumn;
         setLayoutSize();
     }
 
@@ -38,9 +43,10 @@ public class HistoryPresenter extends Presenter {
     }
 
     private void setLayoutSize() {
-        int space = ResUtil.dp2px(48) + ResUtil.dp2px(16 * (Product.getColumn() - 1));
+        int column = forcedColumn > 0 ? forcedColumn : Product.getColumn();
+        int space = ResUtil.dp2px(48) + ResUtil.dp2px(16 * (column - 1));
         int base = ResUtil.getScreenWidth() - space;
-        width = base / Product.getColumn();
+        width = base / column;
         height = (int) (width / 0.75f);
     }
 
